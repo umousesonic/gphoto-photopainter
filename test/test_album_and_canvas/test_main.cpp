@@ -2,6 +2,7 @@
 #include <StreamString.h>
 #include <unity.h>
 
+#include "color_lut.h"
 #include "display_service.h"
 #include "google_album.h"
 #include "image_renderer.h"
@@ -118,6 +119,46 @@ void test_image_adjustments_identity_and_extremes() {
   TEST_ASSERT_EQUAL_UINT8(128, blue);
 }
 
+void test_color_lut_identity_curves_are_noop() {
+  TEST_ASSERT_FALSE(ColorLut::hasCurves());
+  TEST_ASSERT_FALSE(ColorLut::ownsAdjustments());
+  uint8_t red = 200;
+  uint8_t green = 80;
+  uint8_t blue = 40;
+  ColorLut::applyCurves(red, green, blue);
+  TEST_ASSERT_EQUAL_UINT8(200, red);
+  TEST_ASSERT_EQUAL_UINT8(80, green);
+  TEST_ASSERT_EQUAL_UINT8(40, blue);
+}
+
+void test_color_lut_luma_scale_matches_tuner() {
+  uint8_t lut[256];
+  for (int i = 0; i < 256; ++i) {
+    lut[i] = static_cast<uint8_t>(i / 2);
+  }
+  uint8_t red = 200;
+  uint8_t green = 40;
+  uint8_t blue = 80;
+  ColorLut::applyLumaLut(red, green, blue, lut);
+  TEST_ASSERT_EQUAL_UINT8(100, red);
+  TEST_ASSERT_EQUAL_UINT8(20, green);
+  TEST_ASSERT_EQUAL_UINT8(40, blue);
+}
+
+void test_portal_adjustments_apply_after_lut() {
+  uint8_t red = 80;
+  uint8_t green = 80;
+  uint8_t blue = 80;
+  ImageRenderer::adjustRgb(red, green, blue, ColorLut::brightness(),
+                           ColorLut::contrast(), ColorLut::saturation());
+  ColorLut::applyCurves(red, green, blue);
+  TEST_ASSERT_EQUAL_UINT8(80, red);
+  ImageRenderer::adjustRgb(red, green, blue, 150, 100, 100);
+  TEST_ASSERT_EQUAL_UINT8(120, red);
+  TEST_ASSERT_EQUAL_UINT8(120, green);
+  TEST_ASSERT_EQUAL_UINT8(120, blue);
+}
+
 void setup() {
   delay(1000);
   UNITY_BEGIN();
@@ -128,6 +169,9 @@ void setup() {
   RUN_TEST(test_album_next_photo_wraps_from_last_index);
   RUN_TEST(test_canvas_packs_even_and_odd_pixels);
   RUN_TEST(test_image_adjustments_identity_and_extremes);
+  RUN_TEST(test_color_lut_identity_curves_are_noop);
+  RUN_TEST(test_color_lut_luma_scale_matches_tuner);
+  RUN_TEST(test_portal_adjustments_apply_after_lut);
   UNITY_END();
 }
 

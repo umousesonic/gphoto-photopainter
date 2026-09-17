@@ -162,10 +162,13 @@ Boot/Key wake.
 ### 4. Image rendering
 
 Flash `stage4` after Stage 3 succeeds. Google is asked for a server-cropped
-800×480 JPEG. The decoder verifies those dimensions, applies bounded 4×4
-ordered dithering, maps to black/white/yellow/red/blue/green, and writes the
-packed four-bit framebuffer directly in PSRAM. Stage 4 sleeps with button wake
-only after displaying one photo.
+800×480 JPEG. The decoder verifies those dimensions, applies the compiled-in
+color LUT (`include/color_lut_data.h`: saturation, contrast, brightness, then
+luma/RGB curves), then the captive-portal brightness/contrast/saturation,
+then bounded 4×4 ordered dithering, maps to black/white/yellow/red/blue/green,
+and writes the packed four-bit framebuffer directly in PSRAM. Install a LUT
+from `python -m tools.color_tuner` (see `tools/README.md`). Stage 4 sleeps
+with button wake only after displaying one photo.
 
 ### 5. Release
 

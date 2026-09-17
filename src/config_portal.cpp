@@ -62,12 +62,14 @@ PortalResult ConfigPortal::run(const AppConfig& current) {
       "interval", "Refresh interval in seconds (minimum 60)", interval,
       sizeof(interval));
   WiFiManagerParameter brightnessParameter(
-      "bright", "Brightness (0-200, 100=normal)", brightness,
+      "bright", "Brightness (0-200, 100=normal; after LUT)", brightness,
       sizeof(brightness));
   WiFiManagerParameter contrastParameter(
-      "contrast", "Contrast (0-200, 100=normal)", contrast, sizeof(contrast));
+      "contrast", "Contrast (0-200, 100=normal; after LUT)", contrast,
+      sizeof(contrast));
   WiFiManagerParameter saturationParameter(
-      "sat", "Saturation (0-200, 100=normal)", saturation, sizeof(saturation));
+      "sat", "Saturation (0-200, 100=normal; after LUT)", saturation,
+      sizeof(saturation));
   manager.addParameter(&albumParameter);
   manager.addParameter(&intervalParameter);
   manager.addParameter(&brightnessParameter);

@@ -1,6 +1,7 @@
 #include "image_renderer.h"
 
 #include "board_config.h"
+#include "color_lut.h"
 
 ImageRenderer* ImageRenderer::active_ = nullptr;
 
@@ -115,6 +116,9 @@ int ImageRenderer::drawCallback(JPEGDRAW* draw) {
       uint8_t green =
           static_cast<uint8_t>(((pixel >> 5) & 0x3F) << 2);
       uint8_t blue = static_cast<uint8_t>((pixel & 0x1F) << 3);
+      adjustRgb(red, green, blue, ColorLut::brightness(), ColorLut::contrast(),
+                ColorLut::saturation());
+      ColorLut::applyCurves(red, green, blue);
       adjustRgb(red, green, blue, active_->brightness_, active_->contrast_,
                 active_->saturation_);
       active_->setPixel(x, y, nearestColor(red, green, blue, x, y));
@@ -146,9 +150,12 @@ bool ImageRenderer::decode(const DownloadedImage& image,
     active_ = nullptr;
     return false;
   }
-  Serial.printf("[image] sat=%u contrast=%u brightness=%u\n",
-                active_->saturation_, active_->contrast_,
-                active_->brightness_);
+  Serial.printf(
+      "[image] lut sat=%u contrast=%u brightness=%u curves=%s; "
+      "portal sat=%u contrast=%u brightness=%u\n",
+      ColorLut::saturation(), ColorLut::contrast(), ColorLut::brightness(),
+      ColorLut::hasCurves() ? "on" : "off", active_->saturation_,
+      active_->contrast_, active_->brightness_);
   const int result = decoder_.decode(0, 0, 0);
   decoder_.close();
   active_ = nullptr;
