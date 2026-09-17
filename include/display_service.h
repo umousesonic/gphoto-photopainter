@@ -24,16 +24,26 @@ class DisplayService {
                     const char* scheduler);
   bool showMessage(const char* title, const String& line1 = "",
                    const String& line2 = "", const String& line3 = "");
-  bool showFramebuffer();
+  bool showPartialDemoBackground();
+  bool showCounterBackground();
+  bool writeCounter(uint32_t count);
+  bool refreshLastPartial();
+  bool showFramebuffer(bool powerOff = true);
   bool sleepPanel();
   uint8_t* framebuffer() const { return framebuffer_; }
   const char* lastError() const { return display_.lastError(); }
 
  private:
   void drawHeader(const char* title);
-  void drawWrapped(const String& text, int16_t y, uint8_t size = 2);
+  void drawWrapped(const String& text, int16_t y, uint8_t size = 2,
+                   int16_t maxY = -1);
+  void drawUiMessage(const char* title, const String& line1,
+                     const String& line2, const String& line3);
+  void drawCounterDigits(uint32_t count);
+  bool showUiOverlay();
 
   EpaperDisplay display_;
   uint8_t* framebuffer_ = nullptr;
   PackedEpaperCanvas* canvas_ = nullptr;
+  uint8_t partialUpdates_ = 0;
 };

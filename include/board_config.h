@@ -29,6 +29,14 @@ constexpr size_t kFramebufferBytes =
 #define APP_NETWORK_TEST 0
 #endif
 
+#ifndef APP_PARTIAL_TEST
+#define APP_PARTIAL_TEST 0
+#endif
+
+#ifndef APP_COUNTER_TEST
+#define APP_COUNTER_TEST 0
+#endif
+
 #ifndef APP_STAGE
 #define APP_STAGE 1
 #endif

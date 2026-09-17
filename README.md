@@ -51,6 +51,8 @@ pio device monitor
 - `stage2-esp`: 5-second ESP deep-sleep RTC timer test.
 - `stage2-backup`: PCF85063 primary plus a later ESP timer fallback.
 - `nettest`: backup Wi-Fi/HTTP/HTTPS diagnostic; not part of the photo workflow.
+- `partial`: color-band full refresh, then UI overlay partial updates.
+- `counter`: white screen, then a RAM-only ticking counter with no refresh.
 
 The generic `esp32-s3-devkitc-1` board definition is overridden for 16 MB QIO
 flash and OPI PSRAM. If the first boot reports no PSRAM, verify that the fitted
@@ -64,6 +66,26 @@ schematic before changing `board_build.arduino.memory_type`.
 Flash `stage1`. Serial should report 16 MB flash, 8 MB PSRAM, AXP2101 status,
 and `epaper initialized 800x480`. The panel should show `STAGE 1: DISPLAY OK`.
 A panel busy condition fails after 45 seconds instead of hanging forever.
+
+### Partial refresh (backup)
+
+Flash `partial` to prove UI overlays. The panel first paints six color bands
+with a full refresh, then draws three `showMessage` boxes using command
+`0x83`. The bands below the box must stay put, and serial
+`[partial-demo]` lines compare full vs overlay time. KEY adds another
+overlay; BOOT restores the color-band background. The photo workflow does
+not depend on this target.
+
+### No-refresh counter (backup)
+
+Flash `counter` to push pixels without the full-color waveform. One full
+refresh clears the panel to white and leaves the controller powered. Each
+tick writes SRAM (`0x10`) then issues `0x12` DRF — the only command that
+moves particles — after selecting Good Display's short OTP LUT (`0xE0` /
+`0xE6` / `0xA5`). RAM-only `0x10` writes are not visible. Serial
+`[counter-demo]` / `[epaper] 0x12 push` lines report each step time. KEY
+steps immediately; BOOT runs the full-color waveform on the number for
+comparison.
 
 ### Network stack (backup)
 

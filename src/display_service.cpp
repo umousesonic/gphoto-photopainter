@@ -4,6 +4,24 @@
 
 #include "board_config.h"
 
+namespace {
+constexpr int16_t kUiX = 16;
+constexpr int16_t kUiY = 16;
+constexpr int16_t kUiW = 768;
+constexpr int16_t kUiH = 232;
+constexpr int16_t kCountX = 200;
+constexpr int16_t kCountY = 180;
+constexpr int16_t kCountW = 400;
+constexpr int16_t kCountH = 140;
+constexpr uint8_t kMaxPartialUpdates = 6;
+
+void userToNative(int16_t x, int16_t y, int16_t w, int16_t h, int16_t& nx,
+                  int16_t& ny) {
+  nx = board::kDisplayWidth - x - w;
+  ny = board::kDisplayHeight - y - h;
+}
+}  // namespace
+
 PackedEpaperCanvas::PackedEpaperCanvas(uint8_t* framebuffer)
     : Adafruit_GFX(board::kDisplayWidth, board::kDisplayHeight),
       framebuffer_(framebuffer) {}
@@ -66,12 +84,14 @@ void DisplayService::drawHeader(const char* title) {
                          static_cast<uint16_t>(EpaperColor::kRed));
 }
 
-void DisplayService::drawWrapped(const String& text, int16_t y, uint8_t size) {
+void DisplayService::drawWrapped(const String& text, int16_t y, uint8_t size,
+                                 int16_t maxY) {
   canvas_->setTextSize(size);
   canvas_->setTextColor(static_cast<uint16_t>(EpaperColor::kBlack));
   const int charsPerLine = (board::kDisplayWidth - 60) / (6 * size);
+  if (maxY < 0) maxY = board::kDisplayHeight - 20;
   int start = 0;
-  while (start < text.length() && y < board::kDisplayHeight - 20) {
+  while (start < text.length() && y < maxY) {
     int end = min(start + charsPerLine, static_cast<int>(text.length()));
     if (end < text.length()) {
       const int space = text.lastIndexOf(' ', end);
@@ -85,13 +105,48 @@ void DisplayService::drawWrapped(const String& text, int16_t y, uint8_t size) {
   }
 }
 
-bool DisplayService::showFramebuffer() {
-  return framebuffer_ != nullptr &&
-         display_.display(framebuffer_, board::kFramebufferBytes);
+bool DisplayService::showFramebuffer(bool powerOff) {
+  if (framebuffer_ == nullptr) return false;
+  partialUpdates_ = 0;
+  return display_.display(framebuffer_, board::kFramebufferBytes, powerOff);
 }
 
 bool DisplayService::sleepPanel() {
+  partialUpdates_ = 0;
   return display_.sleep();
+}
+
+void DisplayService::drawUiMessage(const char* title, const String& line1,
+                                   const String& line2, const String& line3) {
+  canvas_->fillRect(kUiX, kUiY, kUiW, kUiH,
+                    static_cast<uint16_t>(EpaperColor::kWhite));
+  canvas_->drawRect(kUiX, kUiY, kUiW, kUiH,
+                    static_cast<uint16_t>(EpaperColor::kRed));
+  canvas_->setTextWrap(false);
+  canvas_->setTextColor(static_cast<uint16_t>(EpaperColor::kBlack));
+  canvas_->setTextSize(3);
+  canvas_->setCursor(kUiX + 16, kUiY + 12);
+  canvas_->print(title);
+  canvas_->drawFastHLine(kUiX + 16, kUiY + 42, kUiW - 32,
+                         static_cast<uint16_t>(EpaperColor::kRed));
+  const int16_t maxY = kUiY + kUiH - 8;
+  drawWrapped(line1, kUiY + 56, 2, maxY);
+  drawWrapped(line2, kUiY + 108, 2, maxY);
+  drawWrapped(line3, kUiY + 160, 2, maxY);
+}
+
+bool DisplayService::showUiOverlay() {
+  int16_t nx = 0;
+  int16_t ny = 0;
+  userToNative(kUiX, kUiY, kUiW, kUiH, nx, ny);
+  if (partialUpdates_ < kMaxPartialUpdates &&
+      display_.displayPartial(framebuffer_, nx, ny, kUiW, kUiH, true, true)) {
+    ++partialUpdates_;
+    return true;
+  }
+  Serial.println("[display] UI overlay falling back to full refresh");
+  canvas_->clear(EpaperColor::kWhite);
+  return false;
 }
 
 bool DisplayService::showStage1() {
@@ -111,6 +166,74 @@ bool DisplayService::showStage1() {
   canvas_->setCursor(80, 355);
   canvas_->print("PANEL INITIALIZATION PASSED");
   return showFramebuffer();
+}
+
+bool DisplayService::showPartialDemoBackground() {
+  static const EpaperColor kBands[] = {
+      EpaperColor::kBlack,  EpaperColor::kWhite, EpaperColor::kYellow,
+      EpaperColor::kRed,    EpaperColor::kBlue,  EpaperColor::kGreen};
+  const int16_t bandW = board::kDisplayWidth / 6;
+  for (int i = 0; i < 6; ++i) {
+    canvas_->fillRect(static_cast<int16_t>(i * bandW), 0, bandW,
+                      board::kDisplayHeight,
+                      static_cast<uint16_t>(kBands[i]));
+  }
+  canvas_->fillRect(20, 300, 760, 140,
+                    static_cast<uint16_t>(EpaperColor::kWhite));
+  canvas_->setTextWrap(false);
+  canvas_->setTextColor(static_cast<uint16_t>(EpaperColor::kBlack));
+  canvas_->setTextSize(3);
+  canvas_->setCursor(40, 320);
+  canvas_->print("FULL REFRESH BANDS");
+  canvas_->setTextSize(2);
+  canvas_->setCursor(40, 370);
+  canvas_->print("These colors must remain after overlays.");
+  canvas_->setCursor(40, 400);
+  canvas_->print("If they flash, partial window failed.");
+  return showFramebuffer();
+}
+
+void DisplayService::drawCounterDigits(uint32_t count) {
+  canvas_->fillRect(kCountX, kCountY, kCountW, kCountH,
+                    static_cast<uint16_t>(EpaperColor::kWhite));
+  canvas_->drawRect(kCountX, kCountY, kCountW, kCountH,
+                    static_cast<uint16_t>(EpaperColor::kBlack));
+  canvas_->setTextWrap(false);
+  canvas_->setTextColor(static_cast<uint16_t>(EpaperColor::kBlack));
+  canvas_->setTextSize(12);
+  canvas_->setCursor(kCountX + 28, kCountY + 28);
+  canvas_->printf("%04u", static_cast<unsigned>(count % 10000U));
+}
+
+bool DisplayService::showCounterBackground() {
+  canvas_->clear(EpaperColor::kWhite);
+  canvas_->setTextWrap(false);
+  canvas_->setTextColor(static_cast<uint16_t>(EpaperColor::kBlack));
+  canvas_->setTextSize(3);
+  canvas_->setCursor(40, 40);
+  canvas_->print("NO-REFRESH COUNTER");
+  canvas_->setTextSize(2);
+  canvas_->setCursor(40, 90);
+  canvas_->print("White screen, then 0x10 SRAM + 0x12 pixel push.");
+  canvas_->setCursor(40, 360);
+  canvas_->print("0x12 DRF is the push; RAM-only 0x10 is invisible.");
+  canvas_->setCursor(40, 400);
+  canvas_->print("KEY=step  BOOT=full-color waveform of the number");
+  drawCounterDigits(0);
+  return showFramebuffer(false);
+}
+
+bool DisplayService::writeCounter(uint32_t count) {
+  drawCounterDigits(count);
+  int16_t nx = 0;
+  int16_t ny = 0;
+  userToNative(kCountX, kCountY, kCountW, kCountH, nx, ny);
+  return display_.displayPartial(framebuffer_, nx, ny, kCountW, kCountH, true,
+                                 true);
+}
+
+bool DisplayService::refreshLastPartial() {
+  return display_.refreshPartial();
 }
 
 bool DisplayService::showWakeTest(WakeReason reason, uint32_t count,
@@ -133,10 +256,8 @@ bool DisplayService::showWakeTest(WakeReason reason, uint32_t count,
 
 bool DisplayService::showMessage(const char* title, const String& line1,
                                  const String& line2, const String& line3) {
-  canvas_->clear(EpaperColor::kWhite);
-  drawHeader(title);
-  drawWrapped(line1, 115, 3);
-  drawWrapped(line2, 245, 2);
-  drawWrapped(line3, 350, 2);
+  drawUiMessage(title, line1, line2, line3);
+  if (showUiOverlay()) return true;
+  drawUiMessage(title, line1, line2, line3);
   return showFramebuffer();
 }

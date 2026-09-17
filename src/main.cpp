@@ -11,6 +11,7 @@
 #include "image_renderer.h"
 #include "network_probe.h"
 #include "network_state.h"
+#include "partial_probe.h"
 #include "power_service.h"
 #include "rtc_service.h"
 #include "wake_manager.h"
@@ -342,6 +343,12 @@ void setup() {
                   gDisplay.lastError());
 #if APP_NETWORK_TEST
     Serial.println("[nettest] continuing without the panel");
+#elif APP_PARTIAL_TEST
+    Serial.println("[partial-demo] panel required; stopping");
+    return;
+#elif APP_COUNTER_TEST
+    Serial.println("[counter-demo] panel required; stopping");
+    return;
 #elif APP_STAGE >= 2
     sleepPeriodic(15 * 60);
     return;
@@ -352,6 +359,10 @@ void setup() {
 
 #if APP_NETWORK_TEST
   runNetworkProbe(gDisplay);
+#elif APP_PARTIAL_TEST
+  runPartialRefreshDemo(gDisplay);
+#elif APP_COUNTER_TEST
+  runCounterDemo(gDisplay);
 #elif APP_STAGE == 1
   if (!gDisplay.showStage1()) {
     Serial.printf("[app] Stage 1 panel update failed: %s\n",

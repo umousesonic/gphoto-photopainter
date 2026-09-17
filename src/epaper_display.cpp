@@ -7,6 +7,7 @@
 namespace {
 constexpr spi_host_device_t kSpiHost = SPI3_HOST;
 constexpr uint32_t kBusyTimeoutMs = 45000;
+constexpr uint32_t kFastLutTimeoutMs = 8000;
 constexpr size_t kChunkBytes = 5000;
 }  // namespace
 
@@ -174,30 +175,220 @@ bool EpaperDisplay::begin() {
 
   lastError_ = "";
   initialized_ = true;
+  powered_ = true;
+  fastLut_ = false;
   Serial.println("[epaper] initialized 800x480");
   return true;
 }
 
-bool EpaperDisplay::refresh() {
+bool EpaperDisplay::powerOn() {
+  if (powered_) return true;
+  if (!sendCommand(0x04) || !waitUntilIdle(kBusyTimeoutMs)) return false;
+  powered_ = true;
+  return true;
+}
+
+bool EpaperDisplay::powerOff() {
+  if (!powered_) return true;
+  if (!sendCommand(0x02) || !sendData(0x00) ||
+      !waitUntilIdle(kBusyTimeoutMs)) {
+    return false;
+  }
+  powered_ = false;
+  return true;
+}
+
+bool EpaperDisplay::alignPartialWindow(int16_t& x, int16_t& y, int16_t& width,
+                                       int16_t& height) {
+  if (x < 0) {
+    width += x;
+    x = 0;
+  }
+  if (y < 0) {
+    height += y;
+    y = 0;
+  }
+  if ((x & 1) != 0) {
+    --x;
+    ++width;
+  }
+  if ((width & 1) != 0) ++width;
+  if (x >= board::kDisplayWidth || y >= board::kDisplayHeight || width <= 0 ||
+      height <= 0) {
+    setError("invalid partial window");
+    return false;
+  }
+  if (x + width > board::kDisplayWidth) {
+    width = board::kDisplayWidth - x;
+  }
+  if (y + height > board::kDisplayHeight) {
+    height = board::kDisplayHeight - y;
+  }
+  if ((width & 1) != 0) --width;
+  if (width <= 0 || height <= 0) {
+    setError("invalid partial window");
+    return false;
+  }
+  return true;
+}
+
+bool EpaperDisplay::setPartialWindow(int16_t x, int16_t y, int16_t width,
+                                     int16_t height) {
+  winX_ = x;
+  winY_ = y;
+  winW_ = width;
+  winH_ = height;
+  const uint16_t xe = static_cast<uint16_t>(x + width - 1);
+  // GDEP073E01 needs an extra gate line on the Y end coordinate.
+  const uint16_t ye = static_cast<uint16_t>(y + height);
+  return sendCommand(0x83) && sendData(static_cast<uint8_t>(x / 256)) &&
+         sendData(static_cast<uint8_t>(x % 256)) &&
+         sendData(static_cast<uint8_t>(xe / 256)) &&
+         sendData(static_cast<uint8_t>(xe % 256)) &&
+         sendData(static_cast<uint8_t>(y / 256)) &&
+         sendData(static_cast<uint8_t>(y % 256)) &&
+         sendData(static_cast<uint8_t>(ye / 256)) &&
+         sendData(static_cast<uint8_t>(ye % 256)) && sendData(0x01);
+}
+
+bool EpaperDisplay::refresh(bool powerOffAfter) {
+  if (!waitUntilIdle(kBusyTimeoutMs) || !disarmFastLut()) return false;
   const uint8_t booster[] = {0x6F, 0x1F, 0x17, 0x49};
+  powered_ = false;
   if (!sendCommand(0x04) || !waitUntilIdle(kBusyTimeoutMs) ||
       !sendCommand(0x06)) {
     return false;
   }
+  powered_ = true;
   for (uint8_t value : booster) {
     if (!sendData(value)) return false;
   }
-  return sendCommand(0x12) && sendData(0x00) &&
-         waitUntilIdle(kBusyTimeoutMs) && sendCommand(0x02) &&
-         sendData(0x00) && waitUntilIdle(kBusyTimeoutMs);
+  if (!sendCommand(0x50) || !sendData(0x3F) || !sendCommand(0x12) ||
+      !sendData(0x00) || !waitUntilIdle(kBusyTimeoutMs)) {
+    return false;
+  }
+  if (!powerOffAfter) return true;
+  return powerOff();
 }
 
-bool EpaperDisplay::display(const uint8_t* framebuffer, size_t length) {
+bool EpaperDisplay::armFastLut() {
+  if (fastLut_) return true;
+  const uint32_t started = millis();
+  Serial.println("[epaper] select fast OTP LUT (0xE0/0xE6/0xA5)");
+  // PLL FRS=7, then Good Display's 3x OTP load. 0xA5 is async; a timeout
+  // still leaves 0x12 available so digits can move.
+  const bool ok =
+      sendCommand(0x30) && sendData(0x07) && sendCommand(0xE0) &&
+      sendData(0x02) && sendCommand(0xE6) && sendData(0x5A) &&
+      sendCommand(0xA5) && sendData(0x00) &&
+      waitUntilIdle(kFastLutTimeoutMs) && sendCommand(0xA5) &&
+      sendData(0x01) && waitUntilIdle(kFastLutTimeoutMs) &&
+      sendCommand(0xE6) && sendData(0x00) && waitUntilIdle(kFastLutTimeoutMs);
+  fastLut_ = true;
+  Serial.printf("[epaper] fast LUT %s in %u ms\n", ok ? "ok" : "timeout",
+                static_cast<unsigned>(millis() - started));
+  return true;
+}
+
+bool EpaperDisplay::disarmFastLut() {
+  if (!fastLut_) return true;
+  fastLut_ = false;
+  return sendCommand(0xE0) && sendData(0x00) && sendCommand(0x30) &&
+         sendData(0x03);
+}
+
+bool EpaperDisplay::refreshPartial() {
+  if (!waitUntilIdle(kBusyTimeoutMs) || !disarmFastLut() || !powerOn()) {
+    return false;
+  }
+  if (winW_ <= 0 || winH_ <= 0) {
+    setError("no partial window");
+    return false;
+  }
+  return setPartialWindow(winX_, winY_, winW_, winH_) && sendCommand(0x50) &&
+         sendData(0xFF) && sendCommand(0x12) && sendData(0x00) &&
+         waitUntilIdle(kBusyTimeoutMs);
+}
+
+bool EpaperDisplay::refreshFast() {
+  if (!waitUntilIdle(kBusyTimeoutMs) || !powerOn()) return false;
+  if (winW_ <= 0 || winH_ <= 0) {
+    setError("no partial window");
+    return false;
+  }
+  const uint32_t started = millis();
+  armFastLut();
+  // 0x12 DRF is the only command that moves particles. The short LUT makes
+  // this a pixel push instead of the 12–15s full-color waveform.
+  if (!setPartialWindow(winX_, winY_, winW_, winH_) || !sendCommand(0x50) ||
+      !sendData(0xFF) || !sendCommand(0x12) || !sendData(0x00) ||
+      !waitUntilIdle(kBusyTimeoutMs)) {
+    return false;
+  }
+  Serial.printf("[epaper] 0x12 push %dx%d in %u ms\n", static_cast<int>(winW_),
+                static_cast<int>(winH_),
+                static_cast<unsigned>(millis() - started));
+  lastError_ = "";
+  return true;
+}
+
+bool EpaperDisplay::display(const uint8_t* framebuffer, size_t length,
+                            bool powerOffAfter) {
   if (length != board::kFramebufferBytes) {
     setError("wrong framebuffer size");
     return false;
   }
-  return sendCommand(0x10) && sendBuffer(framebuffer, length) && refresh();
+  if (!waitUntilIdle(kBusyTimeoutMs)) return false;
+  return setPartialWindow(0, 0, board::kDisplayWidth, board::kDisplayHeight) &&
+         sendCommand(0x10) && sendBuffer(framebuffer, length) &&
+         refresh(powerOffAfter);
+}
+
+bool EpaperDisplay::writePartial(const uint8_t* framebuffer, int16_t x,
+                                 int16_t y, int16_t width, int16_t height) {
+  if (!initialized_ || framebuffer == nullptr) {
+    setError("not initialized");
+    return false;
+  }
+  if (!alignPartialWindow(x, y, width, height) ||
+      !waitUntilIdle(kBusyTimeoutMs) || !powerOn()) {
+    return false;
+  }
+  const uint32_t started = millis();
+  const size_t stride = board::kDisplayWidth / 2;
+  const size_t rowBytes = static_cast<size_t>(width / 2);
+  if (!setPartialWindow(x, y, width, height) || !sendCommand(0x10)) {
+    return false;
+  }
+  gpio_set_level(board::kEpaperDc, 1);
+  gpio_set_level(board::kEpaperCs, 0);
+  bool ok = true;
+  for (int16_t row = 0; ok && row < height; ++row) {
+    ok = transmit(framebuffer + (static_cast<size_t>(y + row) * stride) +
+                      static_cast<size_t>(x / 2),
+                  rowBytes);
+  }
+  gpio_set_level(board::kEpaperCs, 1);
+  if (!ok) return false;
+  Serial.printf("[epaper] RAM write %d,%d %dx%d in %u ms (no refresh)\n",
+                static_cast<int>(x), static_cast<int>(y),
+                static_cast<int>(width), static_cast<int>(height),
+                static_cast<unsigned>(millis() - started));
+  return true;
+}
+
+bool EpaperDisplay::displayPartial(const uint8_t* framebuffer, int16_t x,
+                                   int16_t y, int16_t width, int16_t height,
+                                   bool refresh, bool fast) {
+  if (!writePartial(framebuffer, x, y, width, height)) return false;
+  if (!refresh) return true;
+  if (fast) return refreshFast();
+  const uint32_t started = millis();
+  if (!refreshPartial()) return false;
+  Serial.printf("[epaper] partial refresh %dx%d in %u ms\n",
+                static_cast<int>(winW_), static_cast<int>(winH_),
+                static_cast<unsigned>(millis() - started));
+  return true;
 }
 
 bool EpaperDisplay::clear(EpaperColor color) {
@@ -218,9 +409,9 @@ bool EpaperDisplay::clear(EpaperColor color) {
 bool EpaperDisplay::sleep() {
   if (!initialized_) return true;
   Serial.println("[epaper] entering controller deep sleep");
-  const bool ok = sendCommand(0x02) && sendData(0x00) &&
-                  waitUntilIdle(kBusyTimeoutMs) && sendCommand(0x07) &&
-                  sendData(0xA5);
+  fastLut_ = false;
+  const bool ok = waitUntilIdle(kBusyTimeoutMs) && powerOff() &&
+                  sendCommand(0x07) && sendData(0xA5);
   if (ok) {
     initialized_ = false;
     Serial.println("[epaper] controller deep sleep confirmed");
