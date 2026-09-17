@@ -1,0 +1,381 @@
+#include <Arduino.h>
+#include <WiFi.h>
+#include <Wire.h>
+
+#include "app_types.h"
+#include "board_config.h"
+#include "config_portal.h"
+#include "config_store.h"
+#include "display_service.h"
+#include "google_album.h"
+#include "image_renderer.h"
+#include "network_probe.h"
+#include "network_state.h"
+#include "power_service.h"
+#include "rtc_service.h"
+#include "wake_manager.h"
+
+namespace {
+RTC_DATA_ATTR uint32_t gWakeCount = 0;
+volatile bool gPortalRequested = false;
+volatile bool gNextPhotoRequested = false;
+constexpr uint32_t kClearHoldMs = 5000;
+constexpr uint32_t kButtonDebounceMs = 150;
+
+DisplayService gDisplay;
+ConfigStore gConfigStore;
+GoogleAlbum gAlbum;
+ImageRenderer gRenderer;
+RtcService gRtc(Wire);
+WakeManager gWake;
+PowerService gPower(Wire);
+
+void clearStoredConfiguration() {
+  gConfigStore.clear();
+  setNetworkReconnectEnabled(false);
+  WiFi.disconnect(true, true);
+  Serial.println("[config] app settings and saved Wi-Fi erased");
+}
+
+void buttonMonitorTask(void*) {
+  WakeManager::claimDigitalPins();
+  uint32_t bootPressedAt = 0;
+  uint32_t keyPressedAt = 0;
+  while (true) {
+    if (WakeManager::pinLow(board::kBootButton)) {
+      if (bootPressedAt == 0) bootPressedAt = millis();
+    } else {
+      const uint32_t heldMs =
+          bootPressedAt == 0 ? 0 : millis() - bootPressedAt;
+      if (heldMs >= kClearHoldMs) {
+        Serial.println("[button] BOOT long press requested configuration erase");
+        clearStoredConfiguration();
+        gPortalRequested = true;
+      } else if (heldMs >= kButtonDebounceMs) {
+        Serial.println("[button] BOOT requested configuration");
+        gPortalRequested = true;
+      }
+      bootPressedAt = 0;
+    }
+
+    if (WakeManager::pinLow(board::kKeyButton)) {
+      if (keyPressedAt == 0) keyPressedAt = millis();
+    } else {
+      const uint32_t heldMs =
+          keyPressedAt == 0 ? 0 : millis() - keyPressedAt;
+      if (heldMs >= kButtonDebounceMs) {
+        Serial.println("[button] KEY requested next photo");
+        gNextPhotoRequested = true;
+      }
+      keyPressedAt = 0;
+    }
+    delay(20);
+  }
+}
+
+bool consumePortalRequest() {
+  if (!gPortalRequested) return false;
+  gPortalRequested = false;
+  return true;
+}
+
+bool consumeNextPhotoRequest() {
+  if (!gNextPhotoRequested) return false;
+  gNextPhotoRequested = false;
+  return true;
+}
+
+[[noreturn]] void haltAwake(const char* reason) {
+  Serial.printf("[app] refusing deep sleep: %s\n", reason);
+  Serial.flush();
+  while (true) delay(1000);
+}
+
+void stopNetwork() {
+  setNetworkReconnectEnabled(false);
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  delay(100);
+}
+
+[[noreturn]] void sleepButtonsOnly() {
+  stopNetwork();
+  if (!gDisplay.sleepPanel()) {
+    Serial.printf("[app] panel sleep warning: %s\n", gDisplay.lastError());
+  }
+  gRtc.disableAlarm();
+  if (!gWake.armButtonsOnly()) {
+    haltAwake("Boot/Key wake could not be armed");
+  }
+  gWake.enterDeepSleep();
+}
+
+[[noreturn]] void sleepPeriodic(uint32_t seconds) {
+  stopNetwork();
+  if (!gDisplay.sleepPanel()) {
+    Serial.printf("[app] panel sleep warning: %s\n", gDisplay.lastError());
+  }
+  if (!gWake.armPeriodic(seconds, gRtc)) {
+    Serial.println("[app] no periodic scheduler armed; falling back to buttons");
+    if (!gWake.armButtonsOnly()) {
+      haltAwake("no wake source could be armed");
+    }
+  }
+  gWake.enterDeepSleep();
+}
+
+void syncRtcFromNetwork() {
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("[app] NTP skipped: Wi-Fi is not connected");
+    return;
+  }
+  configTime(0, 0, "time.google.com", "pool.ntp.org");
+  const uint32_t started = millis();
+  time_t now = time(nullptr);
+  while (now < 1700000000 && millis() - started < 20000) {
+    if (WiFi.status() != WL_CONNECTED) {
+      Serial.println("[app] Wi-Fi dropped during NTP; reconnecting");
+      WiFi.reconnect();
+    }
+    delay(250);
+    now = time(nullptr);
+  }
+  if (now >= 1700000000) {
+    if (gRtc.setFromUnixTime(now)) Serial.println("[app] RTC synchronized by NTP");
+  } else {
+    Serial.println("[app] NTP synchronization timed out");
+  }
+}
+
+[[noreturn]] void showErrorAndSleep(const char* title, const String& detail,
+                                    uint32_t retrySeconds,
+                                    bool periodic = true) {
+  gDisplay.showMessage(title, detail,
+                       periodic ? "A bounded retry has been scheduled."
+                                : "Press BOOT to configure again.");
+  if (periodic) sleepPeriodic(retrySeconds);
+  sleepButtonsOnly();
+}
+
+bool prepareConfiguredNetwork(WakeReason reason, bool forceConfiguration,
+                              AppConfig& config) {
+  ConfigPortal portal(gDisplay, gConfigStore);
+  bool forcePortal =
+      forceConfiguration || reason == WakeReason::kBootButton;
+  while (true) {
+    if (forcePortal || !config.configured) {
+      consumePortalRequest();
+      config = gConfigStore.load();
+      const PortalResult result = portal.run(config);
+      if (result != PortalResult::kSaved) {
+        sleepButtonsOnly();
+      }
+      config = gConfigStore.load();
+      if (!config.configured) {
+        showErrorAndSleep("CONFIGURATION FAILED",
+                          "Saved values did not pass validation.", 0, false);
+      }
+      forcePortal = false;
+    }
+
+    if (portal.connectStored(45000)) return true;
+    if (consumePortalRequest()) {
+      forcePortal = true;
+      continue;
+    }
+    showErrorAndSleep(
+        "WI-FI UNAVAILABLE",
+        "Could not connect to the saved 2.4 GHz Wi-Fi.",
+        15 * 60);
+  }
+}
+
+[[noreturn]] void runPhotoWorkflow(WakeReason reason,
+                                   bool forceConfiguration) {
+  AppConfig config = gConfigStore.load();
+  bool forcePortal = forceConfiguration;
+  while (true) {
+    const bool buttonRequest = consumePortalRequest();
+    prepareConfiguredNetwork(reason, forcePortal || buttonRequest, config);
+    forcePortal = false;
+    syncRtcFromNetwork();
+    if (consumePortalRequest()) {
+      forcePortal = true;
+      continue;
+    }
+
+    Serial.println("[app] navigating configured Google Photos album");
+    if (consumePortalRequest()) {
+      forcePortal = true;
+      continue;
+    }
+    if (!gAlbum.load(config.albumUrl)) {
+      if (consumePortalRequest()) {
+        forcePortal = true;
+        continue;
+      }
+      showErrorAndSleep("ALBUM RETRIEVAL FAILED", gAlbum.lastError(), 15 * 60);
+    }
+
+    const bool sequential =
+        reason == WakeReason::kKeyButton || consumeNextPhotoRequest();
+    int32_t selected = -1;
+    const String photoUrl =
+        sequential ? gAlbum.nextPhotoUrl(gConfigStore.lastPhotoIndex(),
+                                         &selected)
+                   : gAlbum.randomPhotoUrl(gConfigStore.lastPhotoIndex(),
+                                           &selected);
+    if (photoUrl.isEmpty()) {
+      showErrorAndSleep("EMPTY ALBUM", "No usable photo URL was found.",
+                        15 * 60);
+    }
+    Serial.printf("[app] %s photo %d/%u\n",
+                  sequential ? "next" : "random",
+                  static_cast<int>(selected) + 1,
+                  static_cast<unsigned>(gAlbum.photoCount()));
+    DownloadedImage image;
+    if (!gAlbum.downloadJpeg(photoUrl, image)) {
+      if (consumePortalRequest()) {
+        forcePortal = true;
+        continue;
+      }
+      showErrorAndSleep("PHOTO DOWNLOAD FAILED", gAlbum.lastError(), 15 * 60);
+    }
+    if (consumePortalRequest()) {
+      image.release();
+      forcePortal = true;
+      continue;
+    }
+
+#if APP_STAGE == 3
+    gDisplay.showMessage(
+        "STAGE 3: RETRIEVAL OK",
+        "Public shared-album HTML parsed successfully.",
+        String("Photos found: ") + gAlbum.photoCount(),
+        String("Photo ") + (selected + 1) + "/" + gAlbum.photoCount() +
+            ", JPEG " + image.length + " bytes");
+    image.release();
+    gConfigStore.setLastPhotoIndex(selected);
+    if (consumeNextPhotoRequest()) {
+      reason = WakeReason::kKeyButton;
+      continue;
+    }
+    sleepButtonsOnly();
+#else
+    gRenderer.setAdjustments(config.brightness, config.contrast,
+                             config.saturation);
+    if (!gRenderer.decode(image, gDisplay.framebuffer())) {
+      const String error = gRenderer.lastError();
+      image.release();
+      showErrorAndSleep("JPEG DECODE FAILED", error, 15 * 60);
+    }
+    image.release();
+    if (!gDisplay.showFramebuffer()) {
+      showErrorAndSleep("E-PAPER UPDATE FAILED", gDisplay.lastError(),
+                        15 * 60);
+    }
+    gConfigStore.setLastPhotoIndex(selected);
+    if (consumeNextPhotoRequest()) {
+      reason = WakeReason::kKeyButton;
+      continue;
+    }
+
+#if APP_STAGE == 4
+    Serial.println(
+        "[app] Stage 4 complete; periodic refresh intentionally off");
+    sleepButtonsOnly();
+#else
+    sleepPeriodic(config.refreshSeconds);
+#endif
+#endif
+  }
+}
+}  // namespace
+
+#ifndef PIO_UNIT_TESTING
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+  beginNetworkStateTracking();
+  Serial.printf("\nPhotoPainter stage %d\n", APP_STAGE);
+  Serial.printf("Flash %u MB, PSRAM %u MB\n",
+                static_cast<unsigned>(ESP.getFlashChipSize() / 1024 / 1024),
+                static_cast<unsigned>(ESP.getPsramSize() / 1024 / 1024));
+
+  Wire.begin(board::kI2cSda, board::kI2cScl);
+  Wire.setClock(400000);
+  gPower.begin();
+  gRtc.begin();
+  const WakeReason reason = gWake.classify();
+  if (reason == WakeReason::kBootButton &&
+      WakeManager::pinLow(board::kBootButton)) {
+    Serial.println(
+        "[button] Release BOOT for portal, or hold 5 seconds to erase all configuration");
+    const uint32_t pressedAt = millis();
+    while (WakeManager::pinLow(board::kBootButton) &&
+           millis() - pressedAt < kClearHoldMs) {
+      delay(20);
+    }
+    if (millis() - pressedAt >= kClearHoldMs) {
+      clearStoredConfiguration();
+      while (WakeManager::pinLow(board::kBootButton)) delay(20);
+    }
+  }
+  const bool forceConfiguration = reason == WakeReason::kBootButton;
+#if APP_STAGE >= 3
+  if (reason == WakeReason::kKeyButton) {
+    while (WakeManager::pinLow(board::kKeyButton)) delay(20);
+    delay(50);
+    gNextPhotoRequested = false;
+  }
+  if (reason != WakeReason::kBootButton) {
+    xTaskCreate(buttonMonitorTask, "buttons", 2048, nullptr, 2, nullptr);
+  }
+#endif
+  if (reason == WakeReason::kPcf85063 || gRtc.alarmActive()) {
+    gRtc.clearAlarm();
+  }
+  Serial.printf("[app] wake reason: %s\n", wakeReasonName(reason));
+
+  if (!gDisplay.begin()) {
+    Serial.printf("[app] display initialization failed: %s\n",
+                  gDisplay.lastError());
+#if APP_NETWORK_TEST
+    Serial.println("[nettest] continuing without the panel");
+#elif APP_STAGE >= 2
+    sleepPeriodic(15 * 60);
+    return;
+#else
+    return;
+#endif
+  }
+
+#if APP_NETWORK_TEST
+  runNetworkProbe(gDisplay);
+#elif APP_STAGE == 1
+  if (!gDisplay.showStage1()) {
+    Serial.printf("[app] Stage 1 panel update failed: %s\n",
+                  gDisplay.lastError());
+  } else {
+    Serial.println("[app] Stage 1 completed");
+  }
+#elif APP_STAGE == 2
+  ++gWakeCount;
+  if (gRtc.available() && !gRtc.clockValid()) gRtc.setFromBuildTime();
+  gDisplay.showWakeTest(reason, gWakeCount, gWake.schedulerName());
+  if (!gWake.armPeriodic(30, gRtc)) {
+    gDisplay.showMessage("STAGE 2 FAILED",
+                         "No wake scheduler could be armed.",
+                         "Check PCF85063, GPIO6, and build flags.");
+    if (!gWake.armButtonsOnly()) haltAwake("Stage 2 wake setup failed");
+  }
+  gWake.enterDeepSleep();
+#else
+  runPhotoWorkflow(reason, forceConfiguration);
+#endif
+}
+
+void loop() {
+  delay(1000);
+}
+#endif
