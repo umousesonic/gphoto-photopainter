@@ -6,6 +6,7 @@
 #include "display_service.h"
 #include "google_album.h"
 #include "image_renderer.h"
+#include "yliluoma2.h"
 
 void test_album_parser_deduplicates_and_strips_transform() {
   StreamString fixture;
@@ -159,6 +160,33 @@ void test_portal_adjustments_apply_after_lut() {
   TEST_ASSERT_EQUAL_UINT8(120, blue);
 }
 
+void test_yliluoma2_maps_measured_palette_colors() {
+  TEST_ASSERT_TRUE(Yliluoma2::begin());
+  TEST_ASSERT_EQUAL_UINT8(0, Yliluoma2::pixel(33, 29, 47, 0, 0));
+  TEST_ASSERT_EQUAL_UINT8(1, Yliluoma2::pixel(154, 164, 162, 17, 9));
+  TEST_ASSERT_EQUAL_UINT8(6, Yliluoma2::pixel(52, 91, 58, 3, 11));
+  TEST_ASSERT_EQUAL_UINT8(5, Yliluoma2::pixel(24, 82, 139, 8, 4));
+  TEST_ASSERT_EQUAL_UINT8(3, Yliluoma2::pixel(123, 25, 19, 21, 5));
+  TEST_ASSERT_EQUAL_UINT8(2, Yliluoma2::pixel(161, 153, 3, 2, 7));
+  Yliluoma2::end();
+}
+
+void test_yliluoma2_returns_valid_panel_nibble() {
+  TEST_ASSERT_TRUE(Yliluoma2::begin());
+  constexpr uint8_t kValid[] = {0, 1, 2, 3, 5, 6};
+  for (int16_t y = 0; y < 8; ++y) {
+    for (int16_t x = 0; x < 8; ++x) {
+      const uint8_t color = Yliluoma2::pixel(180, 90, 40, x, y);
+      bool ok = false;
+      for (uint8_t valid : kValid) {
+        if (color == valid) ok = true;
+      }
+      TEST_ASSERT_TRUE(ok);
+    }
+  }
+  Yliluoma2::end();
+}
+
 void setup() {
   delay(1000);
   UNITY_BEGIN();
@@ -172,6 +200,8 @@ void setup() {
   RUN_TEST(test_color_lut_identity_curves_are_noop);
   RUN_TEST(test_color_lut_luma_scale_matches_tuner);
   RUN_TEST(test_portal_adjustments_apply_after_lut);
+  RUN_TEST(test_yliluoma2_maps_measured_palette_colors);
+  RUN_TEST(test_yliluoma2_returns_valid_panel_nibble);
   UNITY_END();
 }
 

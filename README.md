@@ -129,11 +129,11 @@ the firmware queues the request and opens the portal at the next safe network
 checkpoint without rebooting. This works during Wi-Fi retries.
 
 To completely clear configuration, hold BOOT for at least five seconds and
-then release it. The firmware erases both the PhotoPainter Preferences namespace
-and Arduino's saved Wi-Fi credentials, then opens an empty configuration
-portal. When waking from deep sleep, continue holding BOOT until the serial log
-confirms the erase. A cold/power-on reset does not erase NVS; wake reason and
-configuration persistence are intentionally separate.
+then release it. A brief press only opens the portal; the wake press itself
+never erases settings. After that dedicated hold, the firmware erases both the
+PhotoPainter Preferences namespace and Arduino's saved Wi-Fi credentials, then
+opens an empty configuration portal. A cold/power-on reset does not erase NVS;
+wake reason and configuration persistence are intentionally separate.
 
 Choose Wi-Fi, paste a **public** `https://photos.app.goo.gl/...` or
 `https://photos.google.com/share/...` URL, and set a refresh period from 60 to
@@ -165,7 +165,11 @@ Flash `stage4` after Stage 3 succeeds. Google is asked for a server-cropped
 800×480 JPEG. The decoder verifies those dimensions, applies the compiled-in
 color LUT (`include/color_lut_data.h`: saturation, contrast, brightness, then
 luma/RGB curves), then the captive-portal brightness/contrast/saturation,
-then bounded 4×4 ordered dithering, maps to black/white/yellow/red/blue/green,
+then Yliluoma 2 + Blue Noise with GooDisplay measured Spectra 6 colors and
+OKLab matching. That path matches OpenDithering's Waveshare PhotoPainter (E6)
+preset: Spectra 6, GooDisplay calibration, Yliluoma 2 + Blue Noise, OKLab
+(full). Local variance is an error-diffusion option and does not change this
+ordered algorithm. The result maps to black/white/yellow/red/blue/green,
 and writes the packed four-bit framebuffer directly in PSRAM. Install a LUT
 from `python -m tools.color_tuner` (see `tools/README.md`). Stage 4 sleeps
 with button wake only after displaying one photo.

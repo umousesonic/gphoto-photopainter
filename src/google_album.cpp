@@ -20,7 +20,7 @@ constexpr char kSeekPatternSingle[] = "id='_ij'";
 constexpr char kBrowserUserAgent[] =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like "
     "Gecko) Chrome/120.0.0.0 Safari/537.36";
-constexpr size_t kPhotoLimit = 100;
+constexpr size_t kPhotoLimit = 4096;
 constexpr size_t kPhotoIdMax = 512;
 constexpr size_t kPhotoIdMin = 20;
 constexpr uint16_t kHttpTimeoutMs = 60000;

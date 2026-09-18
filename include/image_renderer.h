@@ -16,8 +16,6 @@ class ImageRenderer {
 
  private:
   static int drawCallback(JPEGDRAW* draw);
-  static uint8_t nearestColor(uint8_t red, uint8_t green, uint8_t blue,
-                              int16_t x, int16_t y);
   void setPixel(int16_t x, int16_t y, uint8_t color);
 
   static ImageRenderer* active_;

@@ -33,24 +33,21 @@ PRESET_VERSION = 1
 PRESET_FORMAT = "photopainter-color-preset"
 
 # Firmware kPalette, including unused panel index 4.
+# Preview RGB is GooDisplay measured sRGB (OpenDithering spectra6-goodisplay)
+# so the tuner matches the panel, not the ideal firmware codes.
 PALETTE = np.array(
     [
-        [0, 0, 0],  # 0 black
-        [255, 255, 255],  # 1 white
-        [255, 255, 0],  # 2 yellow
-        [255, 0, 0],  # 3 red
+        [33, 29, 47],  # 0 black
+        [154, 164, 162],  # 1 white
+        [161, 153, 3],  # 2 yellow
+        [123, 25, 19],  # 3 red
         [0, 0, 0],  # 4 unused
-        [0, 0, 255],  # 5 blue
-        [0, 180, 0],  # 6 green
+        [24, 82, 139],  # 5 blue
+        [52, 91, 58],  # 6 green
     ],
     dtype=np.int16,
 )
 PALETTE_INDICES = np.array([0, 1, 2, 3, 5, 6], dtype=np.uint8)
 PALETTE_NAMES = ("black", "white", "yellow", "red", "blue", "green")
-
-BAYER4X4 = np.array(
-    [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]],
-    dtype=np.int16,
-)
 
 IDENTITY_CURVE = ((0, 0), (255, 255))

@@ -1,4 +1,4 @@
-"""Match firmware color adjustment, Bayer dither, and six-color mapping."""
+"""Match firmware color adjustment, Yliluoma 2 dither, and six-color mapping."""
 
 from __future__ import annotations
 
@@ -12,13 +12,11 @@ from PIL import Image
 from .constants import (
     ADJUSTMENT_MAXIMUM,
     ADJUSTMENT_NEUTRAL,
-    BAYER4X4,
     DISPLAY_HEIGHT,
     DISPLAY_WIDTH,
-    PALETTE,
-    PALETTE_INDICES,
     PALETTE_NAMES,
 )
+from .dither import dither_yliluoma2_blue_noise
 
 
 def clamp_u8(value: int) -> int:
@@ -153,18 +151,7 @@ def apply_channel_curves(
 
 
 def dither_and_quantize(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    height, width = rgb.shape[:2]
-    rows = np.arange(height, dtype=np.int16)[:, None] & 3
-    cols = np.arange(width, dtype=np.int16)[None, :] & 3
-    dither = (BAYER4X4[rows, cols].astype(np.int16) - 8) * 7
-    dithered = np.clip(rgb.astype(np.int16) + dither[:, :, None], 0, 255)
-    palette = PALETTE[PALETTE_INDICES]
-    diff = dithered[:, :, None, :].astype(np.int32) - palette[None, None, :, :]
-    dist = np.sum(diff * diff, axis=-1)
-    best = np.argmin(dist, axis=-1)
-    indices = PALETTE_INDICES[best]
-    mapped = PALETTE[indices].astype(np.uint8)
-    return mapped, indices
+    return dither_yliluoma2_blue_noise(rgb)
 
 
 @dataclass(frozen=True)

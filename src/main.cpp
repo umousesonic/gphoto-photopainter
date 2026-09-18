@@ -65,7 +65,7 @@ void buttonMonitorTask(void*) {
       const uint32_t heldMs =
           keyPressedAt == 0 ? 0 : millis() - keyPressedAt;
       if (heldMs >= kButtonDebounceMs) {
-        Serial.println("[button] KEY requested next photo");
+        Serial.println("[button] KEY requested random photo");
         gNextPhotoRequested = true;
       }
       keyPressedAt = 0;
@@ -218,20 +218,14 @@ bool prepareConfiguredNetwork(WakeReason reason, bool forceConfiguration,
       showErrorAndSleep("ALBUM RETRIEVAL FAILED", gAlbum.lastError(), 15 * 60);
     }
 
-    const bool sequential =
-        reason == WakeReason::kKeyButton || consumeNextPhotoRequest();
     int32_t selected = -1;
-    const String photoUrl =
-        sequential ? gAlbum.nextPhotoUrl(gConfigStore.lastPhotoIndex(),
-                                         &selected)
-                   : gAlbum.randomPhotoUrl(gConfigStore.lastPhotoIndex(),
-                                           &selected);
+    const String photoUrl = gAlbum.randomPhotoUrl(
+        gConfigStore.lastPhotoIndex(), &selected);
     if (photoUrl.isEmpty()) {
       showErrorAndSleep("EMPTY ALBUM", "No usable photo URL was found.",
                         15 * 60);
     }
-    Serial.printf("[app] %s photo %d/%u\n",
-                  sequential ? "next" : "random",
+    Serial.printf("[app] random photo %d/%u\n",
                   static_cast<int>(selected) + 1,
                   static_cast<unsigned>(gAlbum.photoCount()));
     DownloadedImage image;
@@ -308,30 +302,19 @@ void setup() {
   gPower.begin();
   gRtc.begin();
   const WakeReason reason = gWake.classify();
-  if (reason == WakeReason::kBootButton &&
-      WakeManager::pinLow(board::kBootButton)) {
-    Serial.println(
-        "[button] Release BOOT for portal, or hold 5 seconds to erase all configuration");
-    const uint32_t pressedAt = millis();
-    while (WakeManager::pinLow(board::kBootButton) &&
-           millis() - pressedAt < kClearHoldMs) {
-      delay(20);
-    }
-    if (millis() - pressedAt >= kClearHoldMs) {
-      clearStoredConfiguration();
-      while (WakeManager::pinLow(board::kBootButton)) delay(20);
-    }
-  }
   const bool forceConfiguration = reason == WakeReason::kBootButton;
 #if APP_STAGE >= 3
+  if (reason == WakeReason::kBootButton) {
+    while (WakeManager::pinLow(board::kBootButton)) delay(20);
+    delay(50);
+    gPortalRequested = false;
+  }
   if (reason == WakeReason::kKeyButton) {
     while (WakeManager::pinLow(board::kKeyButton)) delay(20);
     delay(50);
     gNextPhotoRequested = false;
   }
-  if (reason != WakeReason::kBootButton) {
-    xTaskCreate(buttonMonitorTask, "buttons", 2048, nullptr, 2, nullptr);
-  }
+  xTaskCreate(buttonMonitorTask, "buttons", 2048, nullptr, 2, nullptr);
 #endif
   if (reason == WakeReason::kPcf85063 || gRtc.alarmActive()) {
     gRtc.clearAlarm();

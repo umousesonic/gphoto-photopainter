@@ -44,7 +44,7 @@ class ColorTunerApp(tk.Tk):
     def __init__(self) -> None:
         _enable_windows_dpi()
         super().__init__()
-        self.title("PhotoPainter Color Tuner")
+        self.title("PhotoPainter Color Tuner — Yliluoma 2 + Blue Noise")
         self.minsize(1100, 760)
         self.geometry("1440x880")
 
@@ -56,6 +56,13 @@ class ColorTunerApp(tk.Tk):
         self._busy = False
         self._render_job: Optional[str] = None
         self._preview_size = self._choose_preview_size()
+        self._processed_rgb: Optional[np.ndarray] = None
+        self._zoom_1to1 = False
+        self._zoom_center = (DISPLAY_WIDTH // 2, DISPLAY_HEIGHT // 2)
+        self._render_lock = threading.Lock()
+        self._render_token = 0
+        self._render_thread_running = False
+        self._pending_render = None
 
         self.url_var = tk.StringVar()
         self.status_var = tk.StringVar(value="Load a public Google Photos URL or a local JPEG.")
@@ -105,7 +112,7 @@ class ColorTunerApp(tk.Tk):
 
         self.original_frame = self._image_panel(body, "original")
         self.original_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
-        self.processed_frame = self._image_panel(body, "processed")
+        self.processed_frame = self._image_panel(body, "as on device")
         self.processed_frame.grid(row=0, column=1, sticky="nsew", padx=(4, 4))
 
         adjust = ttk.Frame(body, padding=(8, 0, 0, 0))
@@ -139,10 +146,24 @@ class ColorTunerApp(tk.Tk):
             self.original_canvas = canvas
         else:
             self.processed_canvas = canvas
+            canvas.bind("<Button-1>", self._on_processed_click)
+            canvas.bind("<Enter>", lambda _e: canvas.config(cursor="hand2"))
+            canvas.bind("<Leave>", lambda _e: canvas.config(cursor=""))
+            ttk.Label(
+                frame,
+                text="Yliluoma 2 + Blue Noise · GooDisplay · OKLab  ·  click for 1:1",
+                foreground="#666666",
+            ).pack(anchor="w", pady=(4, 0))
         return frame
 
     def _build_adjust_panel(self, parent: ttk.Frame) -> None:
         ttk.Label(parent, text="Parameters", font=("Segoe UI", 11, "bold")).pack(anchor="w", pady=(0, 6))
+        ttk.Label(
+            parent,
+            text="Preview matches firmware dithering on the\n"
+            "Waveshare PhotoPainter (E6) Spectra 6 panel.",
+            foreground="#666666",
+        ).pack(anchor="w", pady=(0, 8))
         self._slider(parent, "Brightness", self.brightness_var, self.brightness_label)
         self._slider(parent, "Saturation", self.saturation_var, self.saturation_label)
         self._slider(parent, "Contrast", self.contrast_var, self.contrast_label)
@@ -405,6 +426,9 @@ class ColorTunerApp(tk.Tk):
 
     def _set_original(self, rgb: np.ndarray, status: str) -> None:
         self._original_rgb = rgb
+        self._zoom_1to1 = False
+        self._zoom_center = (DISPLAY_WIDTH // 2, DISPLAY_HEIGHT // 2)
+        self._refresh_processed_title()
         self._show_image(self.original_canvas, rgb, original=True)
         self.curve_luma.set_histogram(luma_histogram(rgb))
         self.curve_red.set_histogram(channel_histogram(rgb, 0))
@@ -417,25 +441,56 @@ class ColorTunerApp(tk.Tk):
         if self._render_job is not None:
             self.after_cancel(self._render_job)
             self._render_job = None
-        delay = 1 if immediate else 40
-        self._render_job = self.after(delay, self._render_processed)
+        delay = 1 if immediate else 200
+        self._render_job = self.after(delay, self._queue_render)
 
-    def _render_processed(self) -> None:
+    def _queue_render(self) -> None:
         self._render_job = None
         if self._original_rgb is None:
             return
-        preset = self.current_preset()
-        luts = preset.luts()
-        result = process_image(
-            self._original_rgb,
-            preset.brightness,
-            preset.contrast,
-            preset.saturation,
-            luts["luma"],
-            luts["red"],
-            luts["green"],
-            luts["blue"],
-        )
+        job = (self._original_rgb.copy(), self.current_preset())
+        start_thread = False
+        with self._render_lock:
+            self._pending_render = job
+            self._render_token += 1
+            if not self._render_thread_running:
+                self._render_thread_running = True
+                start_thread = True
+        self.status_var.set("Dithering Yliluoma 2 + Blue Noise…")
+        if start_thread:
+            threading.Thread(target=self._render_loop, daemon=True).start()
+
+    def _render_loop(self) -> None:
+        while True:
+            with self._render_lock:
+                job = self._pending_render
+                token = self._render_token
+                if job is None:
+                    self._render_thread_running = False
+                    return
+                self._pending_render = None
+            rgb, preset = job
+            try:
+                luts = preset.luts()
+                result = process_image(
+                    rgb,
+                    preset.brightness,
+                    preset.contrast,
+                    preset.saturation,
+                    luts["luma"],
+                    luts["red"],
+                    luts["green"],
+                    luts["blue"],
+                )
+            except Exception as exc:
+                self.after(0, lambda e=exc: self.status_var.set(f"Dither failed: {e}"))
+                continue
+            self.after(0, lambda r=result, t=token: self._apply_render(r, t))
+
+    def _apply_render(self, result, token: int) -> None:
+        with self._render_lock:
+            if token != self._render_token or self._pending_render is not None:
+                return
         self._show_image(self.processed_canvas, result.rgb, original=False)
         total = float(result.indices.size) or 1.0
         parts = [
@@ -443,12 +498,57 @@ class ColorTunerApp(tk.Tk):
             for name in PALETTE_NAMES
         ]
         self.stats_var.set("  ".join(parts))
+        self.status_var.set("Yliluoma 2 + Blue Noise · GooDisplay · OKLab")
+        self._refresh_processed_title()
+
+    def _refresh_processed_title(self) -> None:
+        if self._zoom_1to1:
+            self.processed_frame.configure(text="as on device · 1:1")
+        else:
+            self.processed_frame.configure(text="as on device")
+
+    def _on_processed_click(self, event) -> None:
+        if self._processed_rgb is None:
+            return
+        if self._zoom_1to1:
+            self._zoom_1to1 = False
+        else:
+            pw, ph = self._preview_size
+            if event.x < 0 or event.y < 0 or event.x >= pw or event.y >= ph:
+                return
+            self._zoom_1to1 = True
+            self._zoom_center = (
+                int(event.x * DISPLAY_WIDTH / pw),
+                int(event.y * DISPLAY_HEIGHT / ph),
+            )
+        self._refresh_processed_title()
+        self._show_image(self.processed_canvas, self._processed_rgb, original=False)
+
+    def _processed_view_image(self, rgb: np.ndarray) -> Image.Image:
+        pw, ph = self._preview_size
+        if self._zoom_1to1:
+            height, width = rgb.shape[:2]
+            cx, cy = self._zoom_center
+            x0 = int(np.clip(cx - pw // 2, 0, max(0, width - pw)))
+            y0 = int(np.clip(cy - ph // 2, 0, max(0, height - ph)))
+            crop = rgb[y0 : min(height, y0 + ph), x0 : min(width, x0 + pw)]
+            image = image_from_rgb(crop)
+            if image.size != (pw, ph):
+                padded = Image.new("RGB", (pw, ph), (43, 43, 43))
+                padded.paste(image, (0, 0))
+                return padded
+            return image
+        return image_from_rgb(rgb).resize((pw, ph), Image.Resampling.NEAREST)
 
     def _show_image(self, canvas: tk.Canvas, rgb: np.ndarray, original: bool) -> None:
-        image = image_from_rgb(rgb)
-        resample = Image.Resampling.BILINEAR if original else Image.Resampling.NEAREST
-        preview = image.resize(self._preview_size, resample)
-        photo = ImageTk.PhotoImage(preview)
+        if original:
+            image = image_from_rgb(rgb).resize(
+                self._preview_size, Image.Resampling.BILINEAR
+            )
+        else:
+            self._processed_rgb = rgb
+            image = self._processed_view_image(rgb)
+        photo = ImageTk.PhotoImage(image)
         canvas.delete("all")
         canvas.create_image(0, 0, image=photo, anchor="nw")
         if original:

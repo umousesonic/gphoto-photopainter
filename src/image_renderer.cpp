@@ -2,29 +2,11 @@
 
 #include "board_config.h"
 #include "color_lut.h"
+#include "yliluoma2.h"
 
 ImageRenderer* ImageRenderer::active_ = nullptr;
 
 namespace {
-struct Rgb {
-  uint8_t r;
-  uint8_t g;
-  uint8_t b;
-};
-
-constexpr Rgb kPalette[] = {
-    {0, 0, 0},        // black
-    {255, 255, 255},  // white
-    {255, 255, 0},    // yellow
-    {255, 0, 0},      // red
-    {0, 0, 0},        // unused panel index 4
-    {0, 0, 255},      // blue
-    {0, 180, 0},      // green
-};
-
-constexpr uint8_t kBayer4x4[4][4] = {
-    {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
-
 uint8_t clampColor(int value) {
   return static_cast<uint8_t>(constrain(value, 0, 255));
 }
@@ -64,29 +46,6 @@ void ImageRenderer::adjustRgb(uint8_t& red, uint8_t& green, uint8_t& blue,
   blue = clampColor(b);
 }
 
-uint8_t ImageRenderer::nearestColor(uint8_t red, uint8_t green, uint8_t blue,
-                                    int16_t x, int16_t y) {
-  const int dither = (static_cast<int>(kBayer4x4[y & 3][x & 3]) - 8) * 7;
-  red = clampColor(red + dither);
-  green = clampColor(green + dither);
-  blue = clampColor(blue + dither);
-
-  constexpr uint8_t indices[] = {0, 1, 2, 3, 5, 6};
-  uint8_t closest = 0;
-  uint32_t closestDistance = UINT32_MAX;
-  for (uint8_t index : indices) {
-    const int dr = static_cast<int>(red) - kPalette[index].r;
-    const int dg = static_cast<int>(green) - kPalette[index].g;
-    const int db = static_cast<int>(blue) - kPalette[index].b;
-    const uint32_t distance = dr * dr + dg * dg + db * db;
-    if (distance < closestDistance) {
-      closestDistance = distance;
-      closest = index;
-    }
-  }
-  return closest;
-}
-
 void ImageRenderer::setPixel(int16_t x, int16_t y, uint8_t color) {
   if (x < 0 || y < 0 || x >= board::kDisplayWidth ||
       y >= board::kDisplayHeight) {
@@ -108,6 +67,7 @@ int ImageRenderer::drawCallback(JPEGDRAW* draw) {
   const uint16_t* pixels = static_cast<const uint16_t*>(draw->pPixels);
   size_t offset = 0;
   for (int16_t row = 0; row < draw->iHeight; ++row) {
+    yield();
     const int16_t y = draw->y + row;
     for (int16_t column = 0; column < draw->iWidth; ++column, ++offset) {
       const int16_t x = draw->x + column;
@@ -121,7 +81,7 @@ int ImageRenderer::drawCallback(JPEGDRAW* draw) {
       ColorLut::applyCurves(red, green, blue);
       adjustRgb(red, green, blue, active_->brightness_, active_->contrast_,
                 active_->saturation_);
-      active_->setPixel(x, y, nearestColor(red, green, blue, x, y));
+      active_->setPixel(x, y, Yliluoma2::pixel(red, green, blue, x, y));
     }
   }
   return 1;
@@ -152,11 +112,14 @@ bool ImageRenderer::decode(const DownloadedImage& image,
   }
   Serial.printf(
       "[image] lut sat=%u contrast=%u brightness=%u curves=%s; "
-      "portal sat=%u contrast=%u brightness=%u\n",
+      "portal sat=%u contrast=%u brightness=%u; "
+      "dither=yliluoma2-blue-noise dist=oklab calib=GooDisplay\n",
       ColorLut::saturation(), ColorLut::contrast(), ColorLut::brightness(),
       ColorLut::hasCurves() ? "on" : "off", active_->saturation_,
       active_->contrast_, active_->brightness_);
+  Yliluoma2::begin();
   const int result = decoder_.decode(0, 0, 0);
+  Yliluoma2::end();
   decoder_.close();
   active_ = nullptr;
   if (result == 0) {
