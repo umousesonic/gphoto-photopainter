@@ -87,6 +87,62 @@ void test_canvas_packs_even_and_odd_pixels() {
   TEST_ASSERT_EQUAL_HEX8(0x11, bytes[0]);
 }
 
+void test_status_bar_battery_color_thresholds() {
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EpaperColor::kRed),
+                          static_cast<uint8_t>(statusBarBatteryColor(0)));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EpaperColor::kRed),
+                          static_cast<uint8_t>(statusBarBatteryColor(19)));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EpaperColor::kYellow),
+                          static_cast<uint8_t>(statusBarBatteryColor(20)));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EpaperColor::kYellow),
+                          static_cast<uint8_t>(statusBarBatteryColor(39)));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EpaperColor::kGreen),
+                          static_cast<uint8_t>(statusBarBatteryColor(40)));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EpaperColor::kGreen),
+                          static_cast<uint8_t>(statusBarBatteryColor(100)));
+}
+
+bool statusBarContainsColor(PackedEpaperCanvas& canvas, EpaperColor color) {
+  const uint8_t nibble = static_cast<uint8_t>(color);
+  for (int16_t y = 0; y < kStatusBarHeight; ++y) {
+    for (int16_t x = 0; x < board::kDisplayWidth; ++x) {
+      if (canvas.getColor(x, y) == nibble) return true;
+    }
+  }
+  return false;
+}
+
+void test_status_bar_stays_within_20_pixels_and_shows_battery_fill() {
+  static uint8_t bytes[board::kFramebufferBytes];
+  PackedEpaperCanvas canvas(bytes);
+  canvas.clear(EpaperColor::kBlue);
+
+  StatusBarInfo info;
+  info.timeText = "12:34";
+  info.wifiText = "HomeNet  ON";
+  info.photoText = "41/301";
+  info.batteryPercent = 87;
+  drawStatusBar(canvas, info);
+
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EpaperColor::kWhite),
+                          canvas.getColor(8, 0));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EpaperColor::kBlue),
+                          canvas.getColor(8, kStatusBarHeight));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EpaperColor::kBlue),
+                          canvas.getColor(400, 40));
+  TEST_ASSERT_TRUE(statusBarContainsColor(canvas, EpaperColor::kGreen));
+
+  info.batteryPercent = 30;
+  drawStatusBar(canvas, info);
+  TEST_ASSERT_TRUE(statusBarContainsColor(canvas, EpaperColor::kYellow));
+  TEST_ASSERT_EQUAL_UINT8(static_cast<uint8_t>(EpaperColor::kBlue),
+                          canvas.getColor(8, kStatusBarHeight));
+
+  info.batteryPercent = 15;
+  drawStatusBar(canvas, info);
+  TEST_ASSERT_TRUE(statusBarContainsColor(canvas, EpaperColor::kRed));
+}
+
 void test_image_adjustments_identity_and_extremes() {
   uint8_t red = 200;
   uint8_t green = 80;
@@ -196,6 +252,8 @@ void setup() {
   RUN_TEST(test_album_parser_accepts_escaped_pw_urls);
   RUN_TEST(test_album_next_photo_wraps_from_last_index);
   RUN_TEST(test_canvas_packs_even_and_odd_pixels);
+  RUN_TEST(test_status_bar_battery_color_thresholds);
+  RUN_TEST(test_status_bar_stays_within_20_pixels_and_shows_battery_fill);
   RUN_TEST(test_image_adjustments_identity_and_extremes);
   RUN_TEST(test_color_lut_identity_curves_are_noop);
   RUN_TEST(test_color_lut_luma_scale_matches_tuner);

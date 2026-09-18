@@ -44,9 +44,99 @@ void PackedEpaperCanvas::drawPixel(int16_t x, int16_t y, uint16_t color) {
   }
 }
 
+uint8_t PackedEpaperCanvas::getColor(int16_t x, int16_t y) const {
+  if (framebuffer_ == nullptr || x < 0 || y < 0 ||
+      x >= board::kDisplayWidth || y >= board::kDisplayHeight) {
+    return 0xFF;
+  }
+  x = board::kDisplayWidth - 1 - x;
+  y = board::kDisplayHeight - 1 - y;
+  const size_t index = static_cast<size_t>(y) * (board::kDisplayWidth / 2) +
+                       static_cast<size_t>(x / 2);
+  if ((x & 1) == 0) return framebuffer_[index] >> 4;
+  return framebuffer_[index] & 0x0F;
+}
+
 void PackedEpaperCanvas::clear(EpaperColor color) {
   const uint8_t value = static_cast<uint8_t>(color);
   memset(framebuffer_, (value << 4) | value, board::kFramebufferBytes);
+}
+
+namespace {
+int16_t textWidth(PackedEpaperCanvas& canvas, const String& text) {
+  int16_t x1 = 0;
+  int16_t y1 = 0;
+  uint16_t width = 0;
+  uint16_t height = 0;
+  canvas.getTextBounds(text.c_str(), 0, 0, &x1, &y1, &width, &height);
+  return static_cast<int16_t>(width);
+}
+
+void drawBatteryIcon(PackedEpaperCanvas& canvas, int16_t x, int16_t y,
+                     int percent) {
+  constexpr int16_t kBodyW = 22;
+  constexpr int16_t kBodyH = 12;
+  constexpr int16_t kNubW = 3;
+  constexpr int16_t kNubH = 6;
+  const uint16_t outline = static_cast<uint16_t>(EpaperColor::kBlack);
+  canvas.drawRect(x, y, kBodyW, kBodyH, outline);
+  canvas.fillRect(x + kBodyW, y + (kBodyH - kNubH) / 2, kNubW, kNubH, outline);
+  if (percent < 0) return;
+  const int clamped = percent > 100 ? 100 : percent;
+  const int16_t innerW = kBodyW - 4;
+  const int16_t fillW = static_cast<int16_t>((innerW * clamped) / 100);
+  if (fillW <= 0) return;
+  canvas.fillRect(x + 2, y + 2, fillW, kBodyH - 4,
+                  static_cast<uint16_t>(statusBarBatteryColor(clamped)));
+}
+}  // namespace
+
+void drawStatusBar(PackedEpaperCanvas& canvas, const StatusBarInfo& info) {
+  constexpr int16_t kPad = 6;
+  constexpr uint8_t kTextSize = 2;
+  constexpr int16_t kTextY = (kStatusBarHeight - 8 * kTextSize) / 2;
+  constexpr int16_t kIconW = 25;
+  constexpr int16_t kIconH = 12;
+  const uint16_t black = static_cast<uint16_t>(EpaperColor::kBlack);
+  const uint16_t white = static_cast<uint16_t>(EpaperColor::kWhite);
+
+  canvas.fillRect(0, 0, board::kDisplayWidth, kStatusBarHeight, white);
+  canvas.drawFastHLine(0, kStatusBarHeight - 1, board::kDisplayWidth, black);
+  canvas.setTextWrap(false);
+  canvas.setTextSize(kTextSize);
+  canvas.setTextColor(black);
+
+  String percentText = "--%";
+  if (info.batteryPercent >= 0) {
+    percentText = String(info.batteryPercent > 100 ? 100 : info.batteryPercent) +
+                  "%";
+    if (info.charging) percentText += "+";
+  }
+  const int16_t percentW = textWidth(canvas, percentText);
+  const int16_t rightW = kIconW + 4 + percentW;
+  const int16_t rightX = board::kDisplayWidth - kPad - rightW;
+  drawBatteryIcon(canvas, rightX, (kStatusBarHeight - kIconH) / 2,
+                  info.batteryPercent);
+  canvas.setCursor(rightX + kIconW + 4, kTextY);
+  canvas.print(percentText);
+
+  const int16_t photoW = textWidth(canvas, info.photoText);
+  int16_t photoX = (board::kDisplayWidth - photoW) / 2;
+  const int16_t photoRight = photoX + photoW;
+  if (photoRight + kPad > rightX) {
+    photoX = rightX - kPad - photoW;
+  }
+  if (photoX < kPad) photoX = kPad;
+  canvas.setCursor(photoX, kTextY);
+  canvas.print(info.photoText);
+
+  String left = info.timeText + "  " + info.wifiText;
+  const int16_t maxLeftW = photoX - kPad - kPad;
+  while (textWidth(canvas, left) > maxLeftW && left.length() > info.timeText.length() + 3) {
+    left.remove(left.length() - 1);
+  }
+  canvas.setCursor(kPad, kTextY);
+  canvas.print(left);
 }
 
 bool DisplayService::begin() {
@@ -260,4 +350,19 @@ bool DisplayService::showMessage(const char* title, const String& line1,
   if (showUiOverlay()) return true;
   drawUiMessage(title, line1, line2, line3);
   return showFramebuffer();
+}
+
+bool DisplayService::showStatusBar(const StatusBarInfo& info) {
+  if (canvas_ == nullptr || framebuffer_ == nullptr) return false;
+  drawStatusBar(*canvas_, info);
+  int16_t nx = 0;
+  int16_t ny = 0;
+  userToNative(0, 0, board::kDisplayWidth, kStatusBarHeight, nx, ny);
+  if (display_.displayPartial(framebuffer_, nx, ny, board::kDisplayWidth,
+                              kStatusBarHeight, true, true)) {
+    ++partialUpdates_;
+    return true;
+  }
+  Serial.printf("[display] status bar overlay failed: %s\n", lastError());
+  return false;
 }

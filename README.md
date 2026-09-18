@@ -124,16 +124,19 @@ the panel displays:
 - Portal: `http://192.168.4.1`
 
 BOOT is monitored while the firmware is awake as well as during deep sleep.
-Briefly press and release it to request configuration; after a 150 ms debounce,
-the firmware queues the request and opens the portal at the next safe network
-checkpoint without rebooting. This works during Wi-Fi retries.
+Briefly press and release it to overlay a 20-pixel status bar on the current
+photo: time and Wi-Fi on the left, photo index in the center, and battery on
+the right. After a 150 ms debounce the firmware queues that overlay at the
+next safe checkpoint, or shows it immediately on a Boot wake, then sleeps
+again without opening the portal. This works during Wi-Fi retries.
 
-To completely clear configuration, hold BOOT for at least five seconds and
-then release it. A brief press only opens the portal; the wake press itself
-never erases settings. After that dedicated hold, the firmware erases both the
-PhotoPainter Preferences namespace and Arduino's saved Wi-Fi credentials, then
-opens an empty configuration portal. A cold/power-on reset does not erase NVS;
-wake reason and configuration persistence are intentionally separate.
+To completely clear configuration, hold BOOT for at least five seconds after
+the status bar appears, then release it. A brief press only shows the status
+bar; the wake press itself never erases settings. After that dedicated hold,
+the firmware erases both the PhotoPainter Preferences namespace and Arduino's
+saved Wi-Fi credentials, then opens an empty configuration portal. A
+cold/power-on reset does not erase NVS; wake reason and configuration
+persistence are intentionally separate.
 
 Choose Wi-Fi, paste a **public** `https://photos.app.goo.gl/...` or
 `https://photos.google.com/share/...` URL, and set a refresh period from 60 to

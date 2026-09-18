@@ -76,6 +76,32 @@ void ConfigStore::setLastPhotoIndex(int32_t index) {
   preferences_.end();
 }
 
+uint32_t ConfigStore::photoCount() {
+  if (!preferences_.begin(kNamespace, true)) return 0;
+  const uint32_t count = preferences_.getUInt("photocnt", 0);
+  preferences_.end();
+  return count;
+}
+
+void ConfigStore::setPhotoCount(uint32_t count) {
+  if (!preferences_.begin(kNamespace, false)) return;
+  preferences_.putUInt("photocnt", count);
+  preferences_.end();
+}
+
+String ConfigStore::lastSsid() {
+  if (!preferences_.begin(kNamespace, true)) return "";
+  const String value = preferences_.getString("ssid", "");
+  preferences_.end();
+  return value;
+}
+
+void ConfigStore::setLastSsid(const String& ssid) {
+  if (!preferences_.begin(kNamespace, false)) return;
+  preferences_.putString("ssid", ssid);
+  preferences_.end();
+}
+
 void ConfigStore::clear() {
   if (!preferences_.begin(kNamespace, false)) return;
   preferences_.clear();

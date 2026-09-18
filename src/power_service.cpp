@@ -25,6 +25,19 @@ bool PowerService::begin() {
   pmu_.enableALDO3();
   pmu_.setALDO4Voltage(3300);
   pmu_.enableALDO4();
+  pmu_.enableBattDetection();
+  pmu_.enableBattVoltageMeasure();
   Serial.println("[power] AXP2101 initialized");
   return true;
+}
+
+int PowerService::batteryPercent() {
+  if (!available_) return -1;
+  const int percent = pmu_.getBatteryPercent();
+  if (percent < 0) return -1;
+  return percent > 100 ? 100 : percent;
+}
+
+bool PowerService::batteryCharging() {
+  return available_ && pmu_.isCharging();
 }

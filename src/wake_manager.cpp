@@ -97,6 +97,11 @@ bool WakeManager::armButtonsOnly() {
   return configureExt1(false);
 }
 
+bool WakeManager::armButtonsWithRtc() {
+  Serial.println("[sleep] armed Boot/Key with existing RTC alarm");
+  return configureExt1(true);
+}
+
 bool WakeManager::armPeriodic(uint32_t seconds, RtcService& rtc) {
   bool rtcArmed = false;
 #if WAKE_PRIMARY_PCF85063

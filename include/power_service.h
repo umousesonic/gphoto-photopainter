@@ -9,6 +9,8 @@ class PowerService {
   explicit PowerService(TwoWire& wire);
   bool begin();
   bool available() const { return available_; }
+  int batteryPercent();
+  bool batteryCharging();
 
  private:
   XPowersPMU pmu_;

@@ -5,16 +5,35 @@
 #include "app_types.h"
 #include "epaper_display.h"
 
+constexpr int16_t kStatusBarHeight = 20;
+
+struct StatusBarInfo {
+  String timeText = "--:--";
+  String wifiText = "Wi-Fi  OFF";
+  String photoText = "-/-";
+  int batteryPercent = -1;
+  bool charging = false;
+};
+
+inline EpaperColor statusBarBatteryColor(int percent) {
+  if (percent < 20) return EpaperColor::kRed;
+  if (percent < 40) return EpaperColor::kYellow;
+  return EpaperColor::kGreen;
+}
+
 class PackedEpaperCanvas : public Adafruit_GFX {
  public:
   explicit PackedEpaperCanvas(uint8_t* framebuffer);
   void drawPixel(int16_t x, int16_t y, uint16_t color) override;
+  uint8_t getColor(int16_t x, int16_t y) const;
   void clear(EpaperColor color);
   uint8_t* data() const { return framebuffer_; }
 
  private:
   uint8_t* framebuffer_;
 };
+
+void drawStatusBar(PackedEpaperCanvas& canvas, const StatusBarInfo& info);
 
 class DisplayService {
  public:
@@ -24,6 +43,7 @@ class DisplayService {
                     const char* scheduler);
   bool showMessage(const char* title, const String& line1 = "",
                    const String& line2 = "", const String& line3 = "");
+  bool showStatusBar(const StatusBarInfo& info);
   bool showPartialDemoBackground();
   bool showCounterBackground();
   bool writeCounter(uint32_t count);

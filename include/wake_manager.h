@@ -12,6 +12,7 @@ class WakeManager {
   WakeReason classify() const;
   bool armPeriodic(uint32_t seconds, RtcService& rtc);
   bool armButtonsOnly();
+  bool armButtonsWithRtc();
   [[noreturn]] void enterDeepSleep();
   const char* schedulerName() const;
 

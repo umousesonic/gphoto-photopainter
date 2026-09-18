@@ -151,6 +151,11 @@ bool RtcService::alarmActive() {
   return control >= 0 && (control & kAlarmFlag) != 0;
 }
 
+bool RtcService::alarmEnabled() {
+  const int control = readRegister(kControl2);
+  return control >= 0 && (control & kAlarmInterruptEnable) != 0;
+}
+
 bool RtcService::scheduleAfter(uint32_t seconds) {
   if (!available_) return false;
   struct tm now = {};
