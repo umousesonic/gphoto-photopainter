@@ -28,6 +28,7 @@ constexpr uint16_t kHttpTimeoutMs = 60000;
 constexpr int32_t kConnectTimeoutMs = 20000;
 constexpr size_t kMaximumHtmlBytes = 2U * 1024U * 1024U;
 constexpr size_t kMaximumJpegBytes = 2U * 1024U * 1024U;
+constexpr uint32_t kAlbumRetryDelayMs = 250;
 constexpr uint32_t kFirstByteWaitMs = 15000;
 constexpr uint32_t kIdleWaitMs = 400;
 
@@ -60,8 +61,8 @@ const char* getWithRedirects(HTTPClient& https, WiFiClientSecure& client,
   for (unsigned hop = 0;; ++hop) {
     if (!https.begin(client, url)) return "HTTPS begin failed";
     configureHttps(https, album);
-    const char* headers[] = {"Location"};
-    https.collectHeaders(headers, 1);
+    const char* headers[] = {"Location", "Transfer-Encoding"};
+    https.collectHeaders(headers, album ? 2 : 1);
     status = https.GET();
     if (status != 301 && status != 302 && status != 303 && status != 307 &&
         status != 308) {
@@ -326,41 +327,62 @@ bool GoogleAlbum::load(const String& sharedAlbumUrl) {
   }
 
   WiFiClientSecure* client = googleClient();
-  HTTPClient https;
-  int httpCode = 0;
-  if (const char* error =
-          getWithRedirects(https, *client, sharedAlbumUrl, true, httpCode)) {
-    setError(error);
-    return false;
-  }
-  Serial.print(F("[HTTPS] return code: "));
-  Serial.println(httpCode);
-  Serial.print(F("[HTTPS] size: "));
-  Serial.println(https.getSize());
-
-  if (httpCode != HTTP_CODE_OK) {
-    setError(String("[HTTPS] GET... failed, error: ") +
-             https.errorToString(httpCode) + " (" + httpCode + ")");
+  for (bool retried = false;; retried = true) {
+    HTTPClient https;
+    int httpCode = 0;
+    if (const char* error =
+            getWithRedirects(https, *client, sharedAlbumUrl, true, httpCode)) {
+      setError(error);
+      return false;
+    }
+    if (httpCode != HTTP_CODE_OK) {
+      setError(String("[HTTPS] GET... failed, error: ") +
+               https.errorToString(httpCode) + " (" + httpCode + ")");
+      https.end();
+      return false;
+    }
+    const int expected = https.getSize();
+    if (expected > static_cast<int>(kMaximumHtmlBytes)) {
+      https.end();
+      setError("album HTML exceeds the download size limit");
+      return false;
+    }
+    const String encoding = https.header("Transfer-Encoding");
+    BoundedBuffer body(kMaximumHtmlBytes);
+    if (!body.valid()) {
+      https.end();
+      setError("album HTML buffer allocate failed");
+      return false;
+    }
+    const uint32_t started = millis();
+    const int written = https.writeToStream(&body);
     https.end();
-    return false;
+    Serial.printf(
+        "[album] HTTP %d, transfer %s, HTML %u/%d bytes, "
+        "result %d (%u ms)\n",
+        httpCode, encoding.isEmpty() ? "identity" : encoding.c_str(),
+        static_cast<unsigned>(body.length()), expected, written,
+        static_cast<unsigned>(millis() - started));
+    if (written < 0) {
+      Serial.printf("[album] Wi-Fi status %d, RSSI %d dBm\n", WiFi.status(),
+                    WiFi.RSSI());
+      if (!retried && (written == HTTPC_ERROR_READ_TIMEOUT ||
+                       written == HTTPC_ERROR_CONNECTION_LOST ||
+                       written == HTTPC_ERROR_NOT_CONNECTED)) {
+        Serial.println("[album] retrying HTML download on a fresh connection");
+        delay(kAlbumRetryDelayMs);
+        continue;
+      }
+      setError(String("[HTTPS] HTML transfer failed: ") +
+               https.errorToString(written) + " (" + written + ")");
+      return false;
+    }
+    if (written == 0) {
+      setError("[HTTPS] empty album HTML");
+      return false;
+    }
+    return parseHtml(body.c_str(), body.length());
   }
-
-  BoundedBuffer body(kMaximumHtmlBytes);
-  if (!body.valid()) {
-    https.end();
-    setError("album HTML buffer allocate failed");
-    return false;
-  }
-
-  const int written = https.writeToStream(&body);
-  https.end();
-  Serial.printf("[album] decoded HTML %d bytes (buffer %u)\n", written,
-                static_cast<unsigned>(body.length()));
-  if (written <= 0) {
-    setError(String("[HTTPS] HTML transfer failed, writeToStream=") + written);
-    return false;
-  }
-  return parseHtml(body.c_str(), body.length());
 }
 
 String GoogleAlbum::photoUrl(size_t index) const {

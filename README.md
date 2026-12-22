@@ -2,13 +2,15 @@
 
 Turn a Waveshare ESP32-S3 PhotoPainter into a Wi-Fi photo frame. It picks a
 random photo from a Google Photos album, shows it on the 7.3-inch six-color
-e-paper display, and sleeps until the next update. No SD card or Google sign-in
-is needed on the frame.
+e-paper display, and sleeps until the next update. 
 
-[Flash the firmware](#1-build-and-flash) · [Set up the frame](#2-connect-wi-fi-and-add-an-album) ·
-[Daily use](#daily-use) · [Troubleshooting](#troubleshooting) ·
-[Color presets](#create-and-install-a-color-preset) ·
-[Build targets](#build-targets) · [Resources](#resources)
+* [Flash the firmware](#1-build-and-flash)
+* [Set up the frame](#2-connect-wi-fi-and-add-an-album)
+* [Daily use](#daily-use) 
+* [Troubleshooting](#troubleshooting)
+* [Color presets](#create-and-install-a-color-preset)
+* [Build targets](#build-targets)
+* [Resources and Thanks](#resources-and-thanks)
 
 ## 1. Build and flash
 

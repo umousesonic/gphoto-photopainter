@@ -8,6 +8,19 @@
 #include "config_store.h"
 
 namespace {
+constexpr uint32_t kFastConnectTimeoutMs = 8000;
+constexpr uint32_t kConnectPollMs = 200;
+
+bool waitForStation(uint32_t started, uint32_t timeoutMs) {
+  while (WiFi.status() != WL_CONNECTED) {
+    const uint32_t elapsed = millis() - started;
+    if (elapsed >= timeoutMs) return false;
+    const uint32_t remaining = timeoutMs - elapsed;
+    delay(remaining < kConnectPollMs ? remaining : kConnectPollMs);
+  }
+  return true;
+}
+
 const char* authName(wifi_auth_mode_t mode) {
   switch (mode) {
     case WIFI_AUTH_OPEN:
@@ -45,12 +58,13 @@ void onPingEnd(esp_ping_handle_t handle, void* args) {
 }
 }  // namespace
 
-void configureStationRadio(bool fastScan) {
+void configureStationRadio() {
   WiFi.mode(WIFI_STA);
   WiFi.enableIPv6(false);
   WiFi.setSleep(WIFI_PS_NONE);
   WiFi.setAutoReconnect(true);
   WiFi.setMinSecurity(WIFI_AUTH_WPA2_PSK);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
 
   const uint8_t protocol =
       WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N;
@@ -63,39 +77,61 @@ void configureStationRadio(bool fastScan) {
   Serial.printf("[wifi] inactive time 15s: %s\n",
                 esp_err_to_name(esp_wifi_set_inactive_time(WIFI_IF_STA, 15)));
   WiFi.setTxPower(WIFI_POWER_19_5dBm);
+}
 
-  wifi_config_t config = {};
-  if (esp_wifi_get_config(WIFI_IF_STA, &config) != ESP_OK) return;
+bool connectSavedStation(uint32_t timeoutMs) {
+  const uint32_t started = millis();
+  configureStationRadio();
+  if (WiFi.status() == WL_CONNECTED) return true;
 
-  config.sta.pmf_cfg.capable = true;
-  config.sta.pmf_cfg.required = false;
-  config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
-  config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
-  if (fastScan) {
-    config.sta.scan_method = WIFI_FAST_SCAN;
-    uint8_t channel = 0;
-    uint8_t bssid[6] = {};
-    ConfigStore store;
-    if (store.loadStationHint(channel, bssid)) {
-      config.sta.channel = channel;
-      memcpy(config.sta.bssid, bssid, sizeof(bssid));
-      config.sta.bssid_set = true;
-      Serial.printf(
-          "[wifi] fast connect ch %u BSSID %02X:%02X:%02X:%02X:%02X:%02X\n",
-          channel, bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5]);
-    } else {
-      config.sta.channel = 0;
-      config.sta.bssid_set = false;
-      Serial.println("[wifi] fast connect without a stored AP");
-    }
-  } else {
-    config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
-    config.sta.channel = 0;
-    config.sta.bssid_set = false;
-    Serial.println("[wifi] all-channel scan");
+  // WiFi.SSID() returns the associated AP's SSID, not the saved SSID.
+  wifi_config_t saved = {};
+  const esp_err_t read = esp_wifi_get_config(WIFI_IF_STA, &saved);
+  if (read != ESP_OK) {
+    Serial.printf("[wifi] could not read saved station config: %s\n",
+                  esp_err_to_name(read));
+    return false;
   }
-  Serial.printf("[wifi] scan config: %s\n",
-                esp_err_to_name(esp_wifi_set_config(WIFI_IF_STA, &config)));
+  if (saved.sta.ssid[0] == '\0') {
+    Serial.println("[wifi] no saved SSID");
+    return false;
+  }
+  // The SDK fields may fill their entire buffers without a terminator.
+  char ssid[sizeof(saved.sta.ssid) + 1] = {};
+  char password[sizeof(saved.sta.password) + 1] = {};
+  memcpy(ssid, saved.sta.ssid, sizeof(saved.sta.ssid));
+  memcpy(password, saved.sta.password, sizeof(saved.sta.password));
+
+  uint8_t savedChannel = 0;
+  uint8_t savedBSSID[6] = {};
+  ConfigStore store;
+  const bool hasHint = store.loadStationHint(savedChannel, savedBSSID);
+  if (hasHint) {
+    Serial.printf(
+        "[wifi] fast connect ch %u BSSID %02X:%02X:%02X:%02X:%02X:%02X\n",
+        savedChannel, savedBSSID[0], savedBSSID[1], savedBSSID[2], savedBSSID[3],
+        savedBSSID[4], savedBSSID[5]);
+  } else {
+    Serial.println("[wifi] fast connect without a stored AP");
+  }
+
+  WiFi.disconnect(false, false);
+  WiFi.setScanMethod(WIFI_FAST_SCAN);
+  WiFi.begin(ssid, password, hasHint ? savedChannel : 0,
+             hasHint ? savedBSSID : nullptr, true);
+  const uint32_t fastBudget =
+      timeoutMs < kFastConnectTimeoutMs ? timeoutMs : kFastConnectTimeoutMs;
+  if (waitForStation(started, fastBudget)) return true;
+
+  WiFi.disconnect(false, false);
+  if (millis() - started < timeoutMs) {
+    Serial.println("[wifi] fast connect missed; scanning all channels");
+    WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+    WiFi.begin(ssid, password, 0, nullptr, true);
+    if (waitForStation(started, timeoutMs)) return true;
+    WiFi.disconnect(false, false);
+  }
+  return false;
 }
 
 void rememberConnectedAp() {
@@ -117,7 +153,7 @@ void prepareStationAfterConnect() {
   applyPublicDns();
   logStationLink();
   rememberConnectedAp();
-  configureStationRadio(true);
+  configureStationRadio();
   delay(300);
 }
 

@@ -15,6 +15,7 @@ constexpr char kHttpUrl[] = "http://example.com";
 constexpr char kHttpsUrl[] = "https://www.google.com";
 constexpr char kAccessPointPassword[] = "paintphotos";
 constexpr uint32_t kHttpTimeoutMs = 20000;
+constexpr uint32_t kConnectTimeoutSeconds = 20;
 constexpr uint32_t kPortalTimeoutSeconds = 5U * 60U;
 constexpr uint32_t kRepeatMs = 20000;
 
@@ -123,21 +124,20 @@ bool httpsGet(const char* url, bool insecure) {
 }
 
 bool connectWifi(DisplayService& display, bool forcePortal) {
+  if (!forcePortal && connectSavedStation(kConnectTimeoutSeconds * 1000U)) {
+    prepareStationAfterConnect();
+    return true;
+  }
+
   configureStationRadio();
+  WiFi.setScanMethod(WIFI_FAST_SCAN);
   WiFiManager manager;
   manager.setConfigPortalTimeout(kPortalTimeoutSeconds);
-  manager.setConnectTimeout(20);
+  manager.setConnectTimeout(kConnectTimeoutSeconds);
   const String apName = accessPointName();
   if (forcePortal) {
     Serial.println("[nettest] resetting saved Wi-Fi and opening portal");
     manager.resetSettings();
-  }
-
-  if (!forcePortal && WiFi.status() == WL_CONNECTED) {
-    configureStationRadio();
-    applyPublicDns();
-    logStationLink();
-    return true;
   }
 
   showProbe(
@@ -145,10 +145,9 @@ bool connectWifi(DisplayService& display, bool forcePortal) {
       "Password: " + String(kAccessPointPassword) +
           "   Then browse to http://192.168.4.1",
       "HTTP example.com, then HTTPS google.com. BOOT 5s erases Wi-Fi.");
-  Serial.printf("[nettest] autoConnect AP %s\n", apName.c_str());
+  Serial.printf("[nettest] setup AP %s\n", apName.c_str());
   const bool connected =
-      manager.autoConnect(apName.c_str(), kAccessPointPassword);
-  configureStationRadio();
+      manager.startConfigPortal(apName.c_str(), kAccessPointPassword);
   if (!connected) {
     Serial.println("[nettest] Wi-Fi connect failed");
     showProbe(display, "NETWORK TEST", "Wi-Fi connect failed.",
@@ -156,8 +155,7 @@ bool connectWifi(DisplayService& display, bool forcePortal) {
               "Hold BOOT 5 seconds to erase saved credentials.");
     return false;
   }
-  applyPublicDns();
-  logStationLink();
+  prepareStationAfterConnect();
   return true;
 }
 }  // namespace
