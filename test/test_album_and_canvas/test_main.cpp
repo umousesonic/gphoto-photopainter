@@ -9,6 +9,10 @@
 #include "photo_redirect.h"
 #include "yliluoma2.h"
 
+namespace {
+uint8_t* testFramebuffer = nullptr;
+}
+
 void test_album_parser_deduplicates_and_strips_transform() {
   StreamString fixture;
   fixture.print(
@@ -104,13 +108,13 @@ void test_album_next_photo_wraps_from_last_index() {
 }
 
 void test_canvas_packs_even_and_odd_pixels() {
-  static uint8_t bytes[board::kFramebufferBytes];
-  memset(bytes, 0x11, sizeof(bytes));
-  PackedEpaperCanvas canvas(bytes);
+  TEST_ASSERT_NOT_NULL(testFramebuffer);
+  memset(testFramebuffer, 0x11, board::kFramebufferBytes);
+  PackedEpaperCanvas canvas(testFramebuffer);
   canvas.drawPixel(0, 0, static_cast<uint16_t>(EpaperColor::kRed));
   canvas.drawPixel(1, 0, static_cast<uint16_t>(EpaperColor::kBlue));
-  TEST_ASSERT_EQUAL_HEX8(0x53, bytes[board::kFramebufferBytes - 1]);
-  TEST_ASSERT_EQUAL_HEX8(0x11, bytes[0]);
+  TEST_ASSERT_EQUAL_HEX8(0x53, testFramebuffer[board::kFramebufferBytes - 1]);
+  TEST_ASSERT_EQUAL_HEX8(0x11, testFramebuffer[0]);
 }
 
 void test_status_bar_battery_color_thresholds() {
@@ -139,8 +143,8 @@ bool statusBarContainsColor(PackedEpaperCanvas& canvas, EpaperColor color) {
 }
 
 void test_status_bar_stays_within_20_pixels_and_shows_battery_fill() {
-  static uint8_t bytes[board::kFramebufferBytes];
-  PackedEpaperCanvas canvas(bytes);
+  TEST_ASSERT_NOT_NULL(testFramebuffer);
+  PackedEpaperCanvas canvas(testFramebuffer);
   canvas.clear(EpaperColor::kBlue);
 
   StatusBarInfo info;
@@ -271,6 +275,7 @@ void test_yliluoma2_returns_valid_panel_nibble() {
 
 void setup() {
   delay(1000);
+  testFramebuffer = static_cast<uint8_t*>(ps_malloc(board::kFramebufferBytes));
   UNITY_BEGIN();
   RUN_TEST(test_album_parser_deduplicates_and_strips_transform);
   RUN_TEST(test_album_parser_rejects_missing_photos);
@@ -289,6 +294,8 @@ void setup() {
   RUN_TEST(test_yliluoma2_maps_measured_palette_colors);
   RUN_TEST(test_yliluoma2_returns_valid_panel_nibble);
   UNITY_END();
+  free(testFramebuffer);
+  testFramebuffer = nullptr;
 }
 
 void loop() {}
