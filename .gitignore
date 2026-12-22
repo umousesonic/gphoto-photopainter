@@ -4,3 +4,9 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+
+# Local captures and development-only references
+/album.html
+/test.txt
+/example/
+/.cursor/plans/
