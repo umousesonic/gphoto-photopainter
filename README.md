@@ -1,217 +1,211 @@
-# ESP32-S3 PhotoPainter
+# Google Photos for Waveshare PhotoPainter
 
-Clean PlatformIO/Arduino firmware for the Waveshare ESP32-S3 PhotoPainter
-board (16 MB flash, 8 MB OPI PSRAM) and its 800×480 six-color e-paper panel.
+Turn a Waveshare ESP32-S3 PhotoPainter into a Wi-Fi photo frame. It picks a
+random photo from a Google Photos album, shows it on the 7.3-inch six-color
+e-paper display, and sleeps until the next update. No SD card or Google sign-in
+is needed on the frame.
 
-## Important Google Photos limitation
+[Flash the firmware](#1-build-and-flash) · [Set up the frame](#2-connect-wi-fi-and-add-an-album) ·
+[Daily use](#daily-use) · [Troubleshooting](#troubleshooting) ·
+[Color presets](#create-and-install-a-color-preset) ·
+[Build targets](#build-targets) · [Resources](#resources)
 
-This firmware uses a **public Google Photos shared link** and parses Google's
-web page. It does not use OAuth. Google removed official read access to
-existing user albums from the Photos Library API on March 31, 2025, and the
-replacement Picker API only grants temporary access to manually selected
-items. Public-page parsing is unsupported by Google and may need maintenance
-if the page format changes.
+## 1. Build and flash
 
-Only use an album that you intentionally made public. Anyone with its URL can
-view it.
+You need the Waveshare **ESP32-S3 PhotoPainter** (800 × 480 display, 16 MB
+flash, 8 MB PSRAM), a USB-C data cable, and a computer with internet access.
+A charge-only cable will not work for flashing.
 
-## Confirmed board pin map
+1. Install [Visual Studio Code](https://code.visualstudio.com/Download).
+2. In VS Code, open **Extensions**, search for **PlatformIO IDE**, and
+   install the extension published by PlatformIO. Wait for setup to finish.
+3. On this repository's GitHub page, click **Code → Download ZIP** and
+   extract it. In VS Code, select **File → Open Folder** and open the
+   extracted folder containing `platformio.ini`.
+4. Connect the frame by USB and turn it on with **PWR** if needed.
+5. In VS Code, open the **PlatformIO** sidebar, then go to **Project Tasks →
+   release → General → Upload**. **Upload** builds the firmware and flashes
+   it to the board. To compile without flashing, choose **Build** in the
+   same menu. The first build may take a few minutes to download tools.
+6. Wait for `SUCCESS`. On a fresh setup, the frame should show
+   `CONFIGURATION REQUIRED` after it restarts. If it already has saved
+   settings, it can reuse them.
 
-- E-paper: DC 8, CS 9, SCK 10, MOSI 11, reset 12, busy 13
-- Buttons: Boot 0, Key 4, active low
-- PCF85063 interrupt: GPIO 6, active-low/open-drain
-- I2C: SDA 47, SCL 48
-- PCF85063: address `0x51`
-- AXP2101: address `0x34`
+Use **`release`** for everyday use. The project default, `stage3`, only
+checks album and image downloads.
 
-The firmware uses ESP deep sleep. It does not enable the reference project's
-unverified AXP2101 rail-shutdown sleep routine.
+If you prefer the terminal, open **PlatformIO: New Terminal** from the VS Code
+Command Palette. Run `pio run -e release` to build or
+`pio run -e release -t upload` to build and flash.
 
-Before ESP deep sleep, the e-paper controller receives Waveshare's documented
-sequence: power off (`0x02`, `0x00`), wait for BUSY, then deep sleep (`0x07`,
-`0xA5`). The next wake performs the required hardware reset and full panel
-initialization.
+## 2. Connect Wi-Fi and add an album
 
-## Build environments
+1. In Google Photos, open the album and choose **Share → Create link**.
+   Copy the link. Open it in a private browser window to make sure it works
+   without signing in. **Anyone with the link can view the album**; only use
+   photos you're comfortable sharing this way.
+2. On your phone or computer, join the `PhotoPainter-XXXX` Wi-Fi network
+   shown on the frame. The password is `paintphotos`. Stay connected if your
+   device says this network has no internet.
+3. Open `http://192.168.4.1` and select **Configure WiFi**. Choose your
+   **2.4 GHz** network and enter its password.
+4. Paste the `https://photos.app.goo.gl/...` or
+   `https://photos.google.com/share/...` album link. Set the refresh interval
+   in seconds: `3600` for one hour, `21600` for six hours (the default), or
+   `86400` for one day. The allowed range is 60 seconds to 27 days.
+5. Leave brightness, contrast, and saturation at `100` to start
+   (each accepts `0`–`200`). Click **Save** and wait for the first photo.
 
-Install PlatformIO, connect the board, then use one environment at a time.
-`platformio.ini` pins pioarduino 55.03.311 (Arduino-ESP32 3.3.11 / ESP-IDF 5.5.5).
-Official PlatformIO `espressif32` 6.x remains Arduino-ESP32 2.x.
+The setup network closes after five minutes. If it times out, use the BOOT
+reset below to reopen setup.
 
-```sh
-pio run -e stage3 -t upload
-pio device monitor
-```
+## Daily use
 
-- `stage3` (default): captive configuration and public-album/JPEG download proof.
-- `stage4`: retrieve, decode, dither, and display one photo.
-- `release`: complete periodic photo-frame state machine.
-- `stage1`: panel/PSRAM text proof; does not sleep.
-- `stage2-pcf`: 5-second PCF85063 GPIO6 alarm test.
-- `stage2-esp`: 5-second ESP deep-sleep RTC timer test.
-- `stage2-backup`: PCF85063 primary plus a later ESP timer fallback.
-- `nettest`: backup Wi-Fi/HTTP/HTTPS diagnostic; not part of the photo workflow.
-- `partial`: color-band full refresh, then UI overlay partial updates.
-- `counter`: white screen, then a RAM-only ticking counter with no refresh.
+- **Automatic refresh:** Leave the frame powered. It gets a random photo at
+  each update and avoids immediately repeating the last one when it has
+  multiple photos to choose from. E-paper keeps showing the image during
+  deep sleep. The `release` build normally retries Wi-Fi or photo errors
+  after 15 minutes.
+- **KEY:** Press to wake the frame and request another photo. Keep the frame
+  within range of your Wi-Fi so it can reconnect when it wakes.
+- **BOOT (short press):** Show the status bar with UTC time, Wi-Fi status,
+  photo number, and battery level.
+- **BOOT (hold):** To change Wi-Fi, the album, or display settings, hold BOOT.
+  If the frame is asleep, keep holding for at least five seconds **after the
+  status bar appears**, then release. This clears the saved Wi-Fi and frame
+  settings and reopens setup. A normal power cycle does not clear them.
 
-The generic `esp32-s3-devkitc-1` board definition is overridden for 16 MB QIO
-flash and OPI PSRAM. If the first boot reports no PSRAM, verify that the fitted
-ESP32-S3 module uses OPI PSRAM and compare its flash mode against the board
-schematic before changing `board_build.arduino.memory_type`.
+Google Photos is accessed through the shared album's web page, not an
+official album API. If Google changes that page, album loading may stop
+working until the firmware is updated.
 
-## Stage-by-stage hardware checks
+## Troubleshooting
 
-### 1. Display
+- **The photo never changes and KEY does nothing:** E-paper keeps showing the
+  last image even when the frame is off. If you're using a battery, check
+  that its connector is seated and charge the frame from a known-good 5 V USB
+  supply. If it still does not respond after charging overnight, briefly
+  press **PWR** to turn on the board's power controller (PMIC). Look for the
+  red **PWR** light when it turns on, then try **KEY** again. If it works on
+  USB but shuts off when unplugged, recheck the battery and its connector.
+- **KEY updates the photo, but automatic updates never happen:** Make sure
+  you flashed `release` and check your refresh interval (six hours by
+  default). `STAGE 3: RETRIEVAL OK` means you flashed the download test;
+  upload `release` for scheduled updates.
+- **Upload cannot find the board or stalls at `Connecting...`:** Close the
+  serial monitor and try a USB data cable plugged directly into your
+  computer. To enter download mode, hold **PWR** for five seconds to turn
+  the frame off, then hold **BOOT** while pressing **PWR**. Release **BOOT**
+  and retry **Upload**. The serial port may change in download mode.
+- **The screen still says `Downloading` after upload:** Once PlatformIO has
+  finished, release **BOOT** and tap **KEY**. If the screen does not change,
+  turn the frame off and back on with **PWR**, without holding **BOOT**. If
+  the upload failed, use the **BOOT** + **PWR** sequence above and retry.
+  Leave the buttons alone while the upload is writing.
+- **No setup Wi-Fi or the setup page won't open:** The setup network may
+  have timed out, or the frame may already be configured. Use the
+  [BOOT hold](#daily-use) to clear the settings and reopen setup. Join
+  `PhotoPainter-XXXX` and stay on it despite the “no internet” warning.
+  Enter `http://192.168.4.1` in your browser's address bar.
+- **The frame won't join Wi-Fi or has no internet:** The ESP32-S3 uses
+  **2.4 GHz** Wi-Fi with 802.11b/g/n enabled. Check the password and try
+  a separate 2.4 GHz network with **WPA2-Personal** and **20 MHz** channel
+  width if a combined-band mesh, Wi-Fi 6-only mode, or WPA3 is causing
+  trouble. A 2.4 GHz phone hotspot is a quick comparison. Avoid guest
+  networks that require a browser sign-in. If it joins but can't reach
+  Google, check whether the network allows public DNS (`8.8.8.8` or
+  `1.1.1.1`). Use `nettest` to check connectivity separately from the album.
+- **Wi-Fi works, but the album fails:** Open the shared album link in a
+  private browser window and confirm it shows photos without a sign-in.
+  A direct `https://lh3.googleusercontent.com/...` image URL in setup can
+  test the download without the album parser. If that works but the album
+  doesn't, the issue may be the share link or Google's page format.
+- **Serial logs show a TLS or certificate verification error:** Check for
+  `NTP synchronization timed out`. The frame needs the correct time to
+  validate certificates, so try a network that permits internet time
+  sync and does not intercept HTTPS. If the error persists, rebuild and
+  flash `release` from the latest source. The firmware ships with Google
+  Trust Services roots and checks for updates after time sync; you don't
+  install certificates on the frame manually. See the
+  [Google CA repository](https://pki.goog/repository/) for the published roots.
 
-Flash `stage1`. Serial should report 16 MB flash, 8 MB PSRAM, AXP2101 status,
-and `epaper initialized 800x480`. The panel should show `STAGE 1: DISPLAY OK`.
-A panel busy condition fails after 45 seconds instead of hanging forever.
+For detailed logs, connect the frame by USB and press **KEY** to wake it.
+When the serial port appears, open PlatformIO's monitor at `115200` baud
+(`pio device monitor`).
 
-### Partial refresh (backup)
+## Create and install a color preset
 
-Flash `partial` to prove UI overlays. The panel first paints six color bands
-with a full refresh, then draws three `showMessage` boxes using command
-`0x83`. The bands below the box must stay put, and serial
-`[partial-demo]` lines compare full vs overlay time. KEY adds another
-overlay; BOOT restores the color-band background. The photo workflow does
-not depend on this target.
+The optional desktop color tuner lets you preview photos in the panel's six
+colors and save your adjustments as a lookup table (LUT). The firmware uses
+this preset for every photo.
 
-### No-refresh counter (backup)
+1. Install [Python 3.10 or newer](https://www.python.org/downloads/). In
+   VS Code, open **Terminal → New Terminal** in the project folder and run:
 
-Flash `counter` to push pixels without the full-color waveform. One full
-refresh clears the panel to white and leaves the controller powered. Each
-tick writes SRAM (`0x10`) then issues `0x12` DRF — the only command that
-moves particles — after selecting Good Display's short OTP LUT (`0xE0` /
-`0xE6` / `0xA5`). RAM-only `0x10` writes are not visible. Serial
-`[counter-demo]` / `[epaper] 0x12 push` lines report each step time. KEY
-steps immediately; BOOT runs the full-color waveform on the number for
-comparison.
+   ```sh
+   python -m pip install -r tools/requirements.txt
+   python -m tools.color_tuner
+   ```
 
-### Network stack (backup)
+   If your computer uses `python3`, substitute it for `python`. On Linux,
+   install your distribution's Tkinter package if the app reports that
+   `tkinter` is missing.
+2. Click **Open file…** to open a sample JPEG, or paste a public Google
+   Photos link and click **Load**. Adjust brightness, contrast, saturation,
+   and curves while checking the right-hand preview. Try a few photos
+   before settling on a preset.
+3. Click **Save preset…** and save an editable `.json` file or choose
+   `.pplut` for a compact binary. To import an existing preset, click
+   **Load preset…** and choose either format.
+4. Click **Install into firmware**. This writes
+   `include/color_lut_data.h` on your computer. Rebuild and upload
+   **`release`** as described in [Build and flash](#1-build-and-flash) to
+   apply the preset to the frame. The preset file itself is not copied to
+   the frame.
 
-Flash `nettest` only when isolating Wi-Fi from Google Photos. It uses the same
-station radio setup as Stage 3 (802.11b/g/n HT20, modem sleep off, DNS
-`8.8.8.8` / `1.1.1.1`), then ICMP-pings the gateway and `8.8.8.8` before HTTP
-and HTTPS. The photo workflow does not depend on this target. Hold BOOT 5
-seconds to erase saved Wi-Fi. Serial lines are prefixed `[nettest]`.
+To install a saved preset without opening the tuner, run
+`python -m tools.color_tuner.embed "path/to/preset.pplut"` (or use a `.json`
+file), then rebuild and upload `release`. The frame's setup portal applies
+its brightness, contrast, and saturation after the LUT. Leave them at `100`
+to see the preset without additional adjustments.
 
-### 2. Wake sources
+## Build targets
 
-Test `stage2-esp` first. The display should alternate background and increment
-`WAKE #` every five seconds. Then test `stage2-pcf` and verify serial reports a
-PCF85063 alarm and the screen reports `PCF85063 RTC`.
+The targets are defined in [`platformio.ini`](platformio.ini). To flash a
+different target, select its **Upload** task or replace `release` in
+`pio run -e release -t upload`.
 
-Boot (GPIO0) and Key (GPIO4) are always EXT1 wake sources. In
-`stage2-backup`, the ESP fallback is deliberately armed at least 30 seconds
-after the PCF alarm so the source is unambiguous. The retained counter resets
-after complete power loss.
+- `release` — Everyday firmware: displays photos and schedules the next
+  update via the PCF85063 clock, with an ESP timer as backup.
+- `stage1` — Display and PSRAM check. Shows `STAGE 1: DISPLAY OK` and
+  stays awake.
+- `stage2-esp` — Deep-sleep wake test using only the ESP timer for scheduled
+  wakes.
+- `stage2-pcf` — Deep-sleep wake test using only the PCF85063 clock alarm
+  for scheduled wakes.
+- `stage2-backup` — Deep-sleep wake test using the PCF85063 alarm with an
+  ESP timer fallback. All three Stage 2 targets request a 30-second wake
+  interval; the on-screen `5 SEC` label is stale.
+- `stage3` (PlatformIO default) — Tests Wi-Fi setup, album loading, and
+  JPEG download. Reports the result without displaying a photo.
+- `stage4` — Downloads and displays one photo per run. After a successful
+  update, it sleeps until a button press instead of scheduling another photo.
+- `nettest` — Tests Wi-Fi, DNS, HTTP, and HTTPS separately from Google
+  Photos. Look for `[nettest]` in the serial log.
+- `partial` — Tests partial e-paper updates over color bars. **KEY** draws
+  another overlay; **BOOT** restores the background.
+- `counter` — Tests fast e-paper updates with a ticking counter. **KEY**
+  steps the counter; **BOOT** compares it with a full-color refresh.
 
-If PCF wake fails:
+## Resources and Thanks
 
-1. Verify GPIO6 is high while idle and goes low on alarm.
-2. Verify I2C device `0x51` is detected on GPIO47/48.
-3. Confirm the board uses the PCF85063 variant with second-alarm register
-   `0x0B`.
-4. Use `stage2-esp` until the hardware path is corrected.
-
-### 3. Configuration and retrieval
-
-Flash `stage3`. On missing configuration, or whenever Boot wakes the device,
-the panel displays:
-
-- AP: `PhotoPainter-XXXX`
-- Password: `paintphotos`
-- Portal: `http://192.168.4.1`
-
-BOOT is monitored while the firmware is awake as well as during deep sleep.
-Briefly press and release it to overlay a 20-pixel status bar on the current
-photo: time and Wi-Fi on the left, photo index in the center, and battery on
-the right. After a 150 ms debounce the firmware queues that overlay at the
-next safe checkpoint, or shows it immediately on a Boot wake, then sleeps
-again without opening the portal. This works during Wi-Fi retries.
-
-To completely clear configuration, hold BOOT for at least five seconds after
-the status bar appears, then release it. A brief press only shows the status
-bar; the wake press itself never erases settings. After that dedicated hold,
-the firmware erases both the PhotoPainter Preferences namespace and Arduino's
-saved Wi-Fi credentials, then opens an empty configuration portal. A
-cold/power-on reset does not erase NVS; wake reason and configuration
-persistence are intentionally separate.
-
-Choose Wi-Fi, paste a **public** `https://photos.app.goo.gl/...` or
-`https://photos.google.com/share/...` URL, and set a refresh period from 60 to
-2,332,800 seconds (27 days). Wi-Fi credentials are stored by WiFiManager; app settings
-are stored in NVS Preferences.
-
-For network/parser diagnosis, the URL field also accepts one direct
-`https://lh3.googleusercontent.com/...` image URL. Direct mode skips album-page
-parsing and repeatedly displays that image; it is not a multi-photo album.
-
-The portal expires after five minutes. On timeout the device sleeps with only
-Boot/Key enabled: neither PCF85063 nor ESP periodic wake is armed.
-
-Stage 3 uses the original shared-album workflow on the station setup that
-passed `nettest`: 802.11b/g/n HT20, modem sleep off, and DNS `8.8.8.8` /
-`1.1.1.1`. Album requests follow up to eight HTTPS redirects on
-`photos.app.goo.gl` or `photos.google.com`. Image requests stay on
-`lh3.googleusercontent.com` and ask for an 800×480 JPEG. Album HTML and JPEG
-downloads are capped at 2 MiB each. A success screen reports the number of
-parsed items and downloaded bytes. Stage 3 then sleeps with only Boot/Key wake.
-
-### 4. Image rendering
-
-Flash `stage4` after Stage 3 succeeds. Google is asked for a server-cropped
-800×480 JPEG. The decoder verifies those dimensions, applies the compiled-in
-color LUT (`include/color_lut_data.h`: saturation, contrast, brightness, then
-luma/RGB curves), then the captive-portal brightness/contrast/saturation,
-then Yliluoma 2 + Blue Noise with GooDisplay measured Spectra 6 colors and
-OKLab matching. That path matches OpenDithering's Waveshare PhotoPainter (E6)
-preset: Spectra 6, GooDisplay calibration, Yliluoma 2 + Blue Noise, OKLab
-(full). Local variance is an error-diffusion option and does not change this
-ordered algorithm. The result maps to black/white/yellow/red/blue/green,
-and writes the packed four-bit framebuffer directly in PSRAM. Install a LUT
-from `python -m tools.color_tuner` (see `tools/README.md`). Stage 4 sleeps
-with button wake only after displaying one photo.
-
-### 5. Release
-
-Flash `release`. Normal cold, Key, RTC, and timer wakes retrieve a random photo.
-Boot always opens configuration. The last selected index is stored to avoid an
-immediate repeat when multiple URLs are available.
-
-After a successful refresh, NTP updates the PCF85063 and the configured
-periodic wake is armed. With the default build flags, PCF85063 is primary and
-the ESP RTC timer is a delayed backup. Network/photo errors use a 15-minute
-retry. Configuration timeout never schedules a periodic retry.
-
-The RTC is stored and logged in UTC; relative refresh intervals are unaffected
-by the local timezone. Alarm setup reads the registers back and verifies that
-GPIO6 returned high before deep sleep. Failure automatically leaves the ESP
-timer as the wake source.
-
-## Wake build switches
-
-The defaults are in `include/board_config.h` and can be overridden by
-PlatformIO build flags:
-
-```ini
--D WAKE_PRIMARY_PCF85063=1
--D WAKE_ENABLE_ESP_TIMER_BACKUP=1
-```
-
-Set the first to `0` for ESP-timer-only operation. Set the second to `0` for a
-strict PCF-only hardware test. The named Stage 2 environments already provide
-the useful combinations.
-
-## Resource and reliability limits
-
-- Packed panel framebuffer: 192,000 bytes in PSRAM.
-- JPEG input: 2 MB maximum in PSRAM.
-- Album HTML: 2 MB parse limit, 100 unique URLs maximum.
-- E-paper busy timeout: 45 seconds.
-- HTTP connect/read timeout: 60 seconds.
-- Portal timeout: 5 minutes.
-
-Public Google page parsing is the least stable part of the product. Serial and
-e-paper error messages distinguish Wi-Fi, album parsing, download, JPEG, and
-panel failures.
+- Hardware: [Waveshare PhotoPainter wiki](https://www.waveshare.com/wiki/ESP32-S3-PhotoPainter)
+  for the schematic and vendor documentation. Buy from the
+  [Waveshare store](https://www.waveshare.com/esp32-s3-photopainter.htm) or
+  [RobotShop](https://www.robotshop.com/products/waveshare-esp32-s3-photopainter-73-full-color-e-paper-photo-frame-800480-solid-wood-no-battery).
+- Setup: [PlatformIO for VS Code](https://docs.platformio.org/en/latest/integration/ide/vscode.html)
+  and [Google Photos sharing help](https://support.google.com/photos/answer/6131416?hl=en).
+- HTTPS certificates: [Google Trust Services CA repository](https://pki.goog/repository/)
+  and [Google's PEM root bundle](https://pki.goog/roots.pem). The firmware
+  includes Google roots; you don't need to install certificates yourself.
+- Advanced color tuning: [Color tuner reference](tools/README.md).
