@@ -11,6 +11,7 @@ e-paper display, and sleeps until the next update.
 * [Color presets](#create-and-install-a-color-preset)
 * [Build targets](#build-targets)
 * [Resources and Thanks](#resources-and-thanks)
+* [License](#license)
 
 ## 1. Build and flash
 
@@ -211,3 +212,9 @@ different target, select its **Upload** task or replace `release` in
   and [Google's PEM root bundle](https://pki.goog/roots.pem). The firmware
   includes Google roots; you don't need to install certificates yourself.
 - Advanced color tuning: [Color tuner reference](tools/README.md).
+
+## License
+
+Original project material is licensed under the source-available
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Third-party material and
+dependencies retain their original licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
