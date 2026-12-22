@@ -152,15 +152,11 @@ Boot/Key enabled: neither PCF85063 nor ESP periodic wake is armed.
 
 Stage 3 uses the original shared-album workflow on the station setup that
 passed `nettest`: 802.11b/g/n HT20, modem sleep off, and DNS `8.8.8.8` /
-`1.1.1.1`. Album retrieval uses a reused `WiFiClientSecure` with Google's GTS
-Root R1 and an `HTTPClient` GET of the share
-link, `Location` redirect follow, then `stream->find("id=\"_ij\"")` and
-`stream->find("\",[\"https://lh3.googleusercontent.com/")` to collect photo
-IDs. Images are requested as
-`https://lh3.googleusercontent.com/<id>=w800-h480-c`. At most 100 IDs are
-kept, and JPEG downloads are capped at 2 MB. A success screen reports the
-number of parsed items and downloaded bytes. Stage 3 then sleeps with only
-Boot/Key wake.
+`1.1.1.1`. Album requests follow up to eight HTTPS redirects on
+`photos.app.goo.gl` or `photos.google.com`. Image requests stay on
+`lh3.googleusercontent.com` and ask for an 800×480 JPEG. Album HTML and JPEG
+downloads are capped at 2 MiB each. A success screen reports the number of
+parsed items and downloaded bytes. Stage 3 then sleeps with only Boot/Key wake.
 
 ### 4. Image rendering
 

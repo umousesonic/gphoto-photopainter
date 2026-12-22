@@ -9,11 +9,12 @@
 
 #include "board_config.h"
 #include "google_root_ca.h"
+#include "photo_redirect.h"
 
 // Public shared-album scrape: decode the HTML body (chunked or not), then
 // reconstruct lh3 URLs as =w800-h480-c. id="_ij" is a hint, not a hard gate.
 namespace {
-constexpr char kPhotoUrlPrefix[] = "https://lh3.googleusercontent.com/";
+using PhotoRedirect::kImagePrefix;
 constexpr char kLh3Host[] = "lh3.googleusercontent.com";
 constexpr char kSeekPattern[] = "id=\"_ij\"";
 constexpr char kSeekPatternSingle[] = "id='_ij'";
@@ -42,8 +43,8 @@ WiFiClientSecure* googleClient() {
 void configureHttps(HTTPClient& https, bool htmlDocument) {
   https.setTimeout(kHttpTimeoutMs);
   https.setConnectTimeout(kConnectTimeoutMs);
-  https.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  https.setRedirectLimit(8);
+  https.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  https.setReuse(false);
   https.setUserAgent(kBrowserUserAgent);
   https.setAcceptEncoding("identity");
   if (htmlDocument) {
@@ -52,6 +53,28 @@ void configureHttps(HTTPClient& https, bool htmlDocument) {
         "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
   } else {
     https.addHeader("Accept", "image/jpeg,image/*,*/*;q=0.8");
+  }
+}
+
+const char* getWithRedirects(HTTPClient& https, WiFiClientSecure& client,
+                             String url, bool album, int& status) {
+  if (!PhotoRedirect::isAllowed(url, album)) return "unexpected photo URL";
+  for (unsigned hop = 0;; ++hop) {
+    if (!https.begin(client, url)) return "HTTPS begin failed";
+    configureHttps(https, album);
+    const char* headers[] = {"Location"};
+    https.collectHeaders(headers, 1);
+    status = https.GET();
+    if (status != 301 && status != 302 && status != 303 && status != 307 &&
+        status != 308) {
+      return nullptr;
+    }
+
+    const String location = https.header("Location");
+    https.end();
+    if (hop == PhotoRedirect::kMaximumHops) return "too many photo redirects";
+    url = PhotoRedirect::resolve(url, location, album);
+    if (url.isEmpty()) return "blocked photo redirect";
   }
 }
 
@@ -118,8 +141,8 @@ class BoundedBuffer : public Stream {
 };
 
 String extractPhotoId(String value) {
-  if (value.startsWith(kPhotoUrlPrefix)) {
-    value.remove(0, strlen(kPhotoUrlPrefix));
+  if (value.startsWith(kImagePrefix)) {
+    value.remove(0, strlen(kImagePrefix));
   }
   const int transform = value.indexOf('=');
   if (transform > 0) value.remove(transform);
@@ -295,7 +318,7 @@ bool GoogleAlbum::load(const String& sharedAlbumUrl) {
     setError("Wi-Fi disconnected before album request");
     return false;
   }
-  if (sharedAlbumUrl.startsWith(kPhotoUrlPrefix)) {
+  if (sharedAlbumUrl.startsWith(kImagePrefix)) {
     if (!addPhotoId(sharedAlbumUrl)) {
       setError("direct lh3 image URL is invalid or too short");
       return false;
@@ -306,15 +329,12 @@ bool GoogleAlbum::load(const String& sharedAlbumUrl) {
 
   WiFiClientSecure* client = googleClient();
   HTTPClient https;
-  Serial.println(F("[HTTPS] begin..."));
-  if (!https.begin(*client, sharedAlbumUrl)) {
-    setError("[HTTPS] begin failed");
+  int httpCode = 0;
+  if (const char* error =
+          getWithRedirects(https, *client, sharedAlbumUrl, true, httpCode)) {
+    setError(error);
     return false;
   }
-  configureHttps(https, true);
-
-  Serial.println(F("[HTTPS] GET..."));
-  const int httpCode = https.GET();
   Serial.print(F("[HTTPS] return code: "));
   Serial.println(httpCode);
   Serial.print(F("[HTTPS] size: "));
@@ -338,8 +358,8 @@ bool GoogleAlbum::load(const String& sharedAlbumUrl) {
   https.end();
   Serial.printf("[album] decoded HTML %d bytes (buffer %u)\n", written,
                 static_cast<unsigned>(body.length()));
-  if (body.length() == 0) {
-    setError(String("[HTTPS] body empty, writeToStream=") + written);
+  if (written <= 0) {
+    setError(String("[HTTPS] HTML transfer failed, writeToStream=") + written);
     return false;
   }
   return parseHtml(body.c_str(), body.length());
@@ -347,7 +367,7 @@ bool GoogleAlbum::load(const String& sharedAlbumUrl) {
 
 String GoogleAlbum::photoUrl(size_t index) const {
   if (index >= photoIds_.size()) return "";
-  return String(kPhotoUrlPrefix) + photoIds_[index] + "=w" +
+  return String(kImagePrefix) + photoIds_[index] + "=w" +
          String(board::kDisplayWidth) + "-h" + String(board::kDisplayHeight) +
          "-c";
 }
@@ -382,14 +402,11 @@ bool GoogleAlbum::downloadJpeg(const String& url, DownloadedImage& image) {
 
   WiFiClientSecure* client = googleClient();
   HTTPClient https;
-  Serial.println(F("[HTTP] begin..."));
-  if (!https.begin(*client, url)) {
-    setError("[HTTP] begin failed");
+  int httpCode = 0;
+  if (const char* error = getWithRedirects(https, *client, url, false, httpCode)) {
+    setError(error);
     return false;
   }
-  configureHttps(https, false);
-  Serial.println(F("[HTTP] GET..."));
-  const int httpCode = https.GET();
 
   Serial.print(F("[HTTP] GET... code: "));
   Serial.println(httpCode);
@@ -425,12 +442,17 @@ bool GoogleAlbum::downloadJpeg(const String& url, DownloadedImage& image) {
   Serial.print(jpeg.length());
   Serial.print('/');
   Serial.println(len);
-  if (jpeg.length() == 0) {
+  if (written <= 0) {
     setError(String("JPEG transfer ended early (") + written + ")");
     return false;
   }
   if (len > 0 && jpeg.length() != static_cast<size_t>(len)) {
     setError("JPEG transfer ended early");
+    return false;
+  }
+  if (jpeg.length() < 2 ||
+      memcmp(jpeg.c_str(), "\xff\xd8", 2) != 0) {
+    setError("downloaded body is not a JPEG");
     return false;
   }
 

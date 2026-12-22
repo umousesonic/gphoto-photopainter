@@ -6,6 +6,7 @@
 #include "display_service.h"
 #include "google_album.h"
 #include "image_renderer.h"
+#include "photo_redirect.h"
 #include "yliluoma2.h"
 
 void test_album_parser_deduplicates_and_strips_transform() {
@@ -31,6 +32,31 @@ void test_album_parser_rejects_missing_photos() {
   GoogleAlbum album;
   TEST_ASSERT_FALSE(album.parse(fixture, 4096));
   TEST_ASSERT_EQUAL_UINT32(0, album.photoCount());
+}
+
+void test_photo_redirects_keep_album_and_image_hosts_separate() {
+  const String shortUrl = "https://photos.app.goo.gl/example";
+  const String albumUrl = "https://photos.google.com/share/example";
+  const String imageUrl = "https://lh3.googleusercontent.com/example";
+  TEST_ASSERT_EQUAL_STRING(
+      albumUrl.c_str(), PhotoRedirect::resolve(shortUrl, albumUrl, true).c_str());
+  TEST_ASSERT_EQUAL_STRING(
+      albumUrl.c_str(), PhotoRedirect::resolve(albumUrl, "/share/example", true).c_str());
+  TEST_ASSERT_EQUAL_STRING(
+      imageUrl.c_str(), PhotoRedirect::resolve(imageUrl, "/example", false).c_str());
+  TEST_ASSERT_TRUE(PhotoRedirect::resolve(shortUrl, imageUrl, true).isEmpty());
+  TEST_ASSERT_TRUE(PhotoRedirect::resolve(imageUrl, albumUrl, false).isEmpty());
+}
+
+void test_photo_redirects_reject_missing_and_disallowed_locations() {
+  const String from = "https://photos.app.goo.gl/example";
+  TEST_ASSERT_TRUE(PhotoRedirect::resolve(from, "", true).isEmpty());
+  TEST_ASSERT_TRUE(
+      PhotoRedirect::resolve(from, "http://photos.google.com/share/example", true).isEmpty());
+  TEST_ASSERT_TRUE(
+      PhotoRedirect::resolve(from, "https://example.com/share/example", true).isEmpty());
+  TEST_ASSERT_TRUE(
+      PhotoRedirect::resolve(from, "//example.com/share/example", true).isEmpty());
 }
 
 void test_album_parser_finds_photos_without_ij_marker() {
@@ -248,6 +274,8 @@ void setup() {
   UNITY_BEGIN();
   RUN_TEST(test_album_parser_deduplicates_and_strips_transform);
   RUN_TEST(test_album_parser_rejects_missing_photos);
+  RUN_TEST(test_photo_redirects_keep_album_and_image_hosts_separate);
+  RUN_TEST(test_photo_redirects_reject_missing_and_disallowed_locations);
   RUN_TEST(test_album_parser_finds_photos_without_ij_marker);
   RUN_TEST(test_album_parser_accepts_escaped_pw_urls);
   RUN_TEST(test_album_next_photo_wraps_from_last_index);

@@ -7,6 +7,7 @@ import ssl
 from dataclasses import dataclass
 from typing import BinaryIO
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import (
     HTTPRedirectHandler,
     Request,
@@ -36,16 +37,35 @@ class FetchError(Exception):
     pass
 
 
+ALBUM_HOSTS = ("photos.app.goo.gl", "photos.google.com")
+IMAGE_HOSTS = (LH3_HOST,)
+
+
+def _is_allowed_fetch_url(url: str, hosts: tuple[str, ...]) -> bool:
+    if any(ord(char) <= 32 or ord(char) == 127 or char == "\\" for char in url):
+        return False
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return False
+    return parsed.scheme == "https" and parsed.netloc.lower() in hosts
+
+
 class LimitedRedirectHandler(HTTPRedirectHandler):
-    def __init__(self, max_redirects: int = REDIRECT_LIMIT) -> None:
+    def __init__(self, hosts: tuple[str, ...], max_redirects: int = REDIRECT_LIMIT) -> None:
         super().__init__()
+        self.hosts = hosts
         self.max_redirects = max_redirects
         self.redirects = 0
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        self.redirects += 1
-        if self.redirects > self.max_redirects:
+        if self.redirects >= self.max_redirects:
+            fp.close()
             raise FetchError("too many redirects")
+        if not _is_allowed_fetch_url(newurl, self.hosts):
+            fp.close()
+            raise FetchError("blocked photo redirect")
+        self.redirects += 1
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -160,8 +180,10 @@ class AlbumSession:
         return photo_url(self.photo_ids[index])
 
 
-def _open(url: str, accept: str) -> BinaryIO:
-    handler = LimitedRedirectHandler()
+def _open(url: str, accept: str, hosts: tuple[str, ...]) -> BinaryIO:
+    if not _is_allowed_fetch_url(url, hosts):
+        raise FetchError("unexpected photo URL")
+    handler = LimitedRedirectHandler(hosts)
     opener = build_opener(handler)
     request = Request(
         url,
@@ -179,6 +201,8 @@ def _open(url: str, accept: str) -> BinaryIO:
         raise FetchError(f"[HTTPS] GET... failed, error: {exc.reason} ({exc.code})") from exc
     except (URLError, ssl.SSLError, TimeoutError, socket.timeout) as exc:
         raise FetchError(f"[HTTPS] GET... failed, error: {exc}") from exc
+    except ValueError as exc:
+        raise FetchError("invalid URL in photo request") from exc
     finally:
         socket.setdefaulttimeout(previous)
 
@@ -216,6 +240,7 @@ def load_album(url: str) -> AlbumSession:
     response = _open(
         url,
         "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        ALBUM_HOSTS,
     )
     try:
         body = _read_bounded(response, MAXIMUM_HTML_BYTES, "HTML")
@@ -226,7 +251,7 @@ def load_album(url: str) -> AlbumSession:
 
 
 def download_jpeg(url: str) -> bytes:
-    response = _open(url, "image/jpeg,image/*,*/*;q=0.8")
+    response = _open(url, "image/jpeg,image/*,*/*;q=0.8", IMAGE_HOSTS)
     try:
         data = _read_bounded(response, MAXIMUM_JPEG_BYTES, "JPEG")
     finally:
