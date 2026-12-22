@@ -8,7 +8,7 @@
 #include <esp_heap_caps.h>
 
 #include "board_config.h"
-#include "google_root_ca.h"
+#include "tls_trust.h"
 #include "photo_redirect.h"
 
 // Public shared-album scrape: decode the HTML body (chunked or not), then
@@ -33,10 +33,8 @@ constexpr uint32_t kIdleWaitMs = 400;
 
 WiFiClientSecure* googleClient() {
   static WiFiClientSecure* client = nullptr;
-  if (client == nullptr) {
-    client = new WiFiClientSecure;
-    client->setCACert(kGoogleRootCa);
-  }
+  if (client == nullptr) client = new WiFiClientSecure;
+  client->setCACert(tlsTrustPem());
   return client;
 }
 

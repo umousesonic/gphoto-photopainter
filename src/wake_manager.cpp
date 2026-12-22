@@ -6,8 +6,10 @@
 #include <esp_sleep.h>
 
 #include "board_config.h"
+#include "esp_power.h"
 
 void WakeManager::claimDigitalPins() {
+  releaseUnusedPinHolds();
   const gpio_num_t pins[] = {board::kBootButton, board::kKeyButton,
                              board::kRtcInterrupt};
   for (gpio_num_t pin : pins) {
@@ -31,6 +33,7 @@ void WakeManager::claimDigitalPins() {
   pinMode(board::kBootButton, INPUT_PULLUP);
   pinMode(board::kKeyButton, INPUT_PULLUP);
   pinMode(board::kRtcInterrupt, INPUT_PULLUP);
+  parkUnusedPins();
 }
 
 bool WakeManager::pinLow(gpio_num_t pin) {
@@ -166,6 +169,7 @@ const char* WakeManager::schedulerName() const {
     delay(20);
   }
   delay(100);
+  configureDeepSleepPower();
   esp_deep_sleep_start();
   abort();
 }

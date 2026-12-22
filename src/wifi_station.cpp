@@ -1,8 +1,11 @@
 #include "wifi_station.h"
 
 #include <WiFi.h>
+#include <cstring>
 #include <esp_wifi.h>
 #include <ping/ping_sock.h>
+
+#include "config_store.h"
 
 namespace {
 const char* authName(wifi_auth_mode_t mode) {
@@ -42,7 +45,7 @@ void onPingEnd(esp_ping_handle_t handle, void* args) {
 }
 }  // namespace
 
-void configureStationRadio() {
+void configureStationRadio(bool fastScan) {
   WiFi.mode(WIFI_STA);
   WiFi.enableIPv6(false);
   WiFi.setSleep(WIFI_PS_NONE);
@@ -62,14 +65,45 @@ void configureStationRadio() {
   WiFi.setTxPower(WIFI_POWER_19_5dBm);
 
   wifi_config_t config = {};
-  if (esp_wifi_get_config(WIFI_IF_STA, &config) == ESP_OK) {
-    config.sta.pmf_cfg.capable = true;
-    config.sta.pmf_cfg.required = false;
-    config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+  if (esp_wifi_get_config(WIFI_IF_STA, &config) != ESP_OK) return;
+
+  config.sta.pmf_cfg.capable = true;
+  config.sta.pmf_cfg.required = false;
+  config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+  config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+  if (fastScan) {
+    config.sta.scan_method = WIFI_FAST_SCAN;
+    uint8_t channel = 0;
+    uint8_t bssid[6] = {};
+    ConfigStore store;
+    if (store.loadStationHint(channel, bssid)) {
+      config.sta.channel = channel;
+      memcpy(config.sta.bssid, bssid, sizeof(bssid));
+      config.sta.bssid_set = true;
+      Serial.printf(
+          "[wifi] fast connect ch %u BSSID %02X:%02X:%02X:%02X:%02X:%02X\n",
+          channel, bssid[0], bssid[1], bssid[2], bssid[3], bssid[4], bssid[5]);
+    } else {
+      config.sta.channel = 0;
+      config.sta.bssid_set = false;
+      Serial.println("[wifi] fast connect without a stored AP");
+    }
+  } else {
     config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
-    config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
-    esp_wifi_set_config(WIFI_IF_STA, &config);
+    config.sta.channel = 0;
+    config.sta.bssid_set = false;
+    Serial.println("[wifi] all-channel scan");
   }
+  Serial.printf("[wifi] scan config: %s\n",
+                esp_err_to_name(esp_wifi_set_config(WIFI_IF_STA, &config)));
+}
+
+void rememberConnectedAp() {
+  wifi_ap_record_t ap = {};
+  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK || ap.primary == 0) return;
+  ConfigStore store;
+  store.saveStationHint(ap.primary, ap.bssid);
+  Serial.printf("[wifi] stored fast-connect ch %u\n", ap.primary);
 }
 
 void applyPublicDns() {
@@ -80,9 +114,10 @@ void applyPublicDns() {
 
 void prepareStationAfterConnect() {
   WiFi.softAPdisconnect(true);
-  configureStationRadio();
   applyPublicDns();
   logStationLink();
+  rememberConnectedAp();
+  configureStationRadio(true);
   delay(300);
 }
 

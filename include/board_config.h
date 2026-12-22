@@ -6,6 +6,16 @@ namespace board {
 constexpr gpio_num_t kBootButton = GPIO_NUM_0;
 constexpr gpio_num_t kKeyButton = GPIO_NUM_4;
 constexpr gpio_num_t kRtcInterrupt = GPIO_NUM_6;
+constexpr gpio_num_t kAudioAmpEnable = GPIO_NUM_7;
+
+constexpr gpio_num_t kI2sMclk = GPIO_NUM_14;
+constexpr gpio_num_t kI2sBclk = GPIO_NUM_15;
+constexpr gpio_num_t kI2sWs = GPIO_NUM_16;
+constexpr gpio_num_t kI2sDout = GPIO_NUM_17;
+constexpr gpio_num_t kI2sDin = GPIO_NUM_18;
+
+constexpr gpio_num_t kSdClock = GPIO_NUM_39;
+constexpr gpio_num_t kSdMosi = GPIO_NUM_41;
 
 constexpr gpio_num_t kEpaperDc = GPIO_NUM_8;
 constexpr gpio_num_t kEpaperCs = GPIO_NUM_9;

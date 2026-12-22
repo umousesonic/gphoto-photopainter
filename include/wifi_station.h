@@ -3,7 +3,8 @@
 #include <IPAddress.h>
 #include <stdint.h>
 
-void configureStationRadio();
+void configureStationRadio(bool fastScan = true);
+void rememberConnectedAp();
 void applyPublicDns();
 void logStationLink();
 void prepareStationAfterConnect();

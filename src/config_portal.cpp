@@ -2,6 +2,7 @@
 
 #include <WiFi.h>
 #include <WiFiManager.h>
+#include <esp_wifi.h>
 
 #include "wifi_station.h"
 
@@ -20,14 +21,32 @@ String ConfigPortal::accessPointName() const {
 
 bool ConfigPortal::connectStored(uint32_t timeoutMs) {
   WiFi.softAPdisconnect(true);
-  configureStationRadio();
-  if (WiFi.status() != WL_CONNECTED) {
-    WiFi.begin();
-  }
-
   const uint32_t started = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - started < timeoutMs) {
-    delay(500);
+  const uint32_t deadline = started + timeoutMs;
+  if (WiFi.status() != WL_CONNECTED) {
+    WiFi.disconnect(false, false);
+    configureStationRadio(true);
+    Serial.printf("[wifi] fast connect start: %s\n",
+                  esp_err_to_name(esp_wifi_connect()));
+    const uint32_t fastBudget = timeoutMs < 8000 ? timeoutMs : 8000;
+    while (WiFi.status() != WL_CONNECTED &&
+           millis() - started < fastBudget) {
+      delay(200);
+    }
+    if (WiFi.status() != WL_CONNECTED &&
+        static_cast<int32_t>(millis() - deadline) < 0) {
+      Serial.println("[wifi] fast connect missed; scanning all channels");
+      WiFi.disconnect(false, false);
+      configureStationRadio(false);
+      Serial.printf("[wifi] all-channel start: %s\n",
+                    esp_err_to_name(esp_wifi_connect()));
+      while (WiFi.status() != WL_CONNECTED &&
+             static_cast<int32_t>(millis() - deadline) < 0) {
+        delay(200);
+      }
+    }
+  } else {
+    configureStationRadio(true);
   }
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("Failed to connect");

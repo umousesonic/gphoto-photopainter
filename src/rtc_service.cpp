@@ -14,6 +14,8 @@ constexpr uint8_t kStopBit = 1U << 5;
 constexpr uint8_t kOscillatorStopFlag = 1U << 7;
 constexpr uint8_t kAlarmInterruptEnable = 1U << 7;
 constexpr uint8_t kAlarmFlag = 1U << 6;
+constexpr uint8_t kClockOutMask = 0x07;
+constexpr uint8_t kClockOutOff = 0x07;
 }  // namespace
 
 uint8_t RtcService::toBcd(uint8_t value) {
@@ -63,6 +65,13 @@ bool RtcService::begin() {
   if (control < 0) return false;
   control &= ~kStopBit;
   available_ = writeRegister(kControl1, static_cast<uint8_t>(control));
+  const int control2 = readRegister(kControl2);
+  if (control2 >= 0) {
+    const uint8_t clockOutOff = static_cast<uint8_t>(
+        (static_cast<uint8_t>(control2) & ~kClockOutMask & ~kAlarmFlag) |
+        kClockOutOff);
+    if (!writeRegister(kControl2, clockOutOff)) available_ = false;
+  }
   pinMode(board::kRtcInterrupt, INPUT_PULLUP);
   Serial.printf("[rtc] PCF85063 %s, INT GPIO %d\n",
                 available_ ? "ready" : "start failed", board::kRtcInterrupt);

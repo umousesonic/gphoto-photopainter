@@ -14,6 +14,8 @@ class ConfigStore {
   void setPhotoCount(uint32_t count);
   String lastSsid();
   void setLastSsid(const String& ssid);
+  bool loadStationHint(uint8_t& channel, uint8_t bssid[6]);
+  void saveStationHint(uint8_t channel, const uint8_t bssid[6]);
   void clear();
   static bool isValidAlbumUrl(const String& value);
   static bool isValidAdjustment(uint8_t value);

@@ -1,6 +1,7 @@
 #include "epaper_display.h"
 
 #include <driver/gpio.h>
+#include <driver/rtc_io.h>
 #include <driver/spi_master.h>
 #include <esp_err.h>
 
@@ -82,7 +83,44 @@ bool EpaperDisplay::reset() {
   return waitUntilIdle(kBusyTimeoutMs);
 }
 
+void EpaperDisplay::releaseSleepHolds() {
+  const gpio_num_t pins[] = {
+      board::kEpaperDc,    board::kEpaperCs,   board::kEpaperSck,
+      board::kEpaperMosi,  board::kEpaperReset, board::kEpaperBusy};
+  for (gpio_num_t pin : pins) {
+    gpio_hold_dis(pin);
+    if (rtc_gpio_is_valid_gpio(pin)) rtc_gpio_hold_dis(pin);
+  }
+}
+
+void EpaperDisplay::parkPinsForSleep() {
+  if (spi_ != nullptr) {
+    spi_bus_remove_device(static_cast<spi_device_handle_t>(spi_));
+    spi_ = nullptr;
+  }
+  const esp_err_t freed = spi_bus_free(kSpiHost);
+  if (freed != ESP_OK && freed != ESP_ERR_INVALID_STATE) {
+    Serial.printf("[epaper] SPI release: %s\n", esp_err_to_name(freed));
+  }
+
+  const gpio_num_t outputs[] = {board::kEpaperDc, board::kEpaperCs,
+                                board::kEpaperSck, board::kEpaperMosi,
+                                board::kEpaperReset};
+  for (gpio_num_t pin : outputs) {
+    gpio_hold_dis(pin);
+    gpio_set_direction(pin, GPIO_MODE_OUTPUT);
+    gpio_set_level(pin, 0);
+    gpio_hold_en(pin);
+  }
+  gpio_hold_dis(board::kEpaperBusy);
+  gpio_set_direction(board::kEpaperBusy, GPIO_MODE_INPUT);
+  gpio_set_pull_mode(board::kEpaperBusy, GPIO_PULLDOWN_ONLY);
+  gpio_hold_en(board::kEpaperBusy);
+  Serial.println("[epaper] SPI released; bus pins held low");
+}
+
 bool EpaperDisplay::begin() {
+  releaseSleepHolds();
   gpio_config_t outputs = {};
   outputs.pin_bit_mask = (1ULL << board::kEpaperReset) |
                          (1ULL << board::kEpaperDc) |
@@ -407,13 +445,17 @@ bool EpaperDisplay::clear(EpaperColor color) {
 }
 
 bool EpaperDisplay::sleep() {
-  if (!initialized_) return true;
+  if (!initialized_) {
+    parkPinsForSleep();
+    return true;
+  }
   Serial.println("[epaper] entering controller deep sleep");
   fastLut_ = false;
   const bool ok = waitUntilIdle(kBusyTimeoutMs) && powerOff() &&
                   sendCommand(0x07) && sendData(0xA5);
   if (ok) {
     initialized_ = false;
+    parkPinsForSleep();
     Serial.println("[epaper] controller deep sleep confirmed");
   } else {
     setError("controller deep sleep failed");

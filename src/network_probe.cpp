@@ -6,7 +6,7 @@
 #include <WiFiManager.h>
 
 #include "board_config.h"
-#include "google_root_ca.h"
+#include "tls_trust.h"
 #include "wake_manager.h"
 #include "wifi_station.h"
 
@@ -95,12 +95,12 @@ bool httpGet(const char* url) {
 
 bool httpsGet(const char* url, bool insecure) {
   Serial.printf("[nettest] HTTPS GET %s (%s)\n", url,
-                insecure ? "insecure" : "GTS Root R1");
+                insecure ? "insecure" : "GTS roots");
   WiFiClientSecure client;
   if (insecure) {
     client.setInsecure();
   } else {
-    client.setCACert(kGoogleRootCa);
+    client.setCACert(tlsTrustPem());
   }
   HTTPClient https;
   https.setTimeout(kHttpTimeoutMs);

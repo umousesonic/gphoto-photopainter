@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <Wire.h>
+#include <esp_wifi.h>
 #include <time.h>
 
 #include "app_types.h"
@@ -8,6 +9,7 @@
 #include "config_portal.h"
 #include "config_store.h"
 #include "display_service.h"
+#include "esp_power.h"
 #include "google_album.h"
 #include "image_renderer.h"
 #include "network_probe.h"
@@ -15,6 +17,7 @@
 #include "partial_probe.h"
 #include "power_service.h"
 #include "rtc_service.h"
+#include "tls_trust.h"
 #include "wake_manager.h"
 
 namespace {
@@ -36,9 +39,11 @@ PowerService gPower(Wire);
 
 void clearStoredConfiguration() {
   gConfigStore.clear();
+  tlsTrustClear();
   setNetworkReconnectEnabled(false);
   WiFi.disconnect(true, true);
-  Serial.println("[config] app settings and saved Wi-Fi erased");
+  Serial.println(
+      "[config] app settings, downloaded CA roots, and saved Wi-Fi erased");
 }
 
 void buttonMonitorTask(void*) {
@@ -151,14 +156,22 @@ void stopNetwork() {
   setNetworkReconnectEnabled(false);
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
+  const esp_err_t stopped = esp_wifi_stop();
+  Serial.printf("[wifi] stop: %s\n", esp_err_to_name(stopped));
   delay(100);
+}
+
+void sleepDisplay() {
+  if (!gDisplay.sleepPanel()) {
+    Serial.printf("[app] panel sleep warning: %s\n", gDisplay.lastError());
+    return;
+  }
+  gPower.panelRail(false);
 }
 
 [[noreturn]] void sleepButtonsOnly() {
   stopNetwork();
-  if (!gDisplay.sleepPanel()) {
-    Serial.printf("[app] panel sleep warning: %s\n", gDisplay.lastError());
-  }
+  sleepDisplay();
   gRtc.disableAlarm();
   gPeriodicArmed = 0;
   if (!gWake.armButtonsOnly()) {
@@ -169,9 +182,7 @@ void stopNetwork() {
 
 [[noreturn]] void sleepPeriodic(uint32_t seconds) {
   stopNetwork();
-  if (!gDisplay.sleepPanel()) {
-    Serial.printf("[app] panel sleep warning: %s\n", gDisplay.lastError());
-  }
+  sleepDisplay();
   if (!gWake.armPeriodic(seconds, gRtc)) {
     Serial.println("[app] no periodic scheduler armed; falling back to buttons");
     gPeriodicArmed = 0;
@@ -187,9 +198,7 @@ void stopNetwork() {
 [[noreturn]] void sleepAfterStatus() {
   if (gPeriodicArmed && gRtc.alarmEnabled()) {
     stopNetwork();
-    if (!gDisplay.sleepPanel()) {
-      Serial.printf("[app] panel sleep warning: %s\n", gDisplay.lastError());
-    }
+    sleepDisplay();
     if (!gWake.armButtonsWithRtc() && !gWake.armButtonsOnly()) {
       haltAwake("status-bar sleep could not be armed");
     }
@@ -220,6 +229,7 @@ void syncRtcFromNetwork() {
   }
   if (now >= 1700000000) {
     if (gRtc.setFromUnixTime(now)) Serial.println("[app] RTC synchronized by NTP");
+    tlsTrustRefresh();
   } else {
     Serial.println("[app] NTP synchronization timed out");
   }
@@ -386,6 +396,7 @@ bool prepareConfiguredNetwork(WakeReason reason, bool forceConfiguration,
 void setup() {
   Serial.begin(115200);
   delay(500);
+  prepareEspPower();
   beginNetworkStateTracking();
   Serial.printf("\nPhotoPainter stage %d\n", APP_STAGE);
   Serial.printf("Flash %u MB, PSRAM %u MB\n",

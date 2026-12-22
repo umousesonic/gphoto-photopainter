@@ -102,6 +102,22 @@ void ConfigStore::setLastSsid(const String& ssid) {
   preferences_.end();
 }
 
+bool ConfigStore::loadStationHint(uint8_t& channel, uint8_t bssid[6]) {
+  if (!preferences_.begin(kNamespace, true)) return false;
+  channel = preferences_.getUChar("apch", 0);
+  const size_t length = preferences_.getBytes("apbssid", bssid, 6);
+  preferences_.end();
+  return channel >= 1 && channel <= 14 && length == 6;
+}
+
+void ConfigStore::saveStationHint(uint8_t channel, const uint8_t bssid[6]) {
+  if (channel < 1 || channel > 14 || bssid == nullptr) return;
+  if (!preferences_.begin(kNamespace, false)) return;
+  preferences_.putUChar("apch", channel);
+  preferences_.putBytes("apbssid", bssid, 6);
+  preferences_.end();
+}
+
 void ConfigStore::clear() {
   if (!preferences_.begin(kNamespace, false)) return;
   preferences_.clear();

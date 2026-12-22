@@ -48,6 +48,8 @@ class EpaperDisplay {
   bool refresh(bool powerOffAfter = true);
   bool transmit(const uint8_t* data, size_t length);
   void setError(const char* error);
+  void releaseSleepHolds();
+  void parkPinsForSleep();
 
   void* spi_ = nullptr;
   bool initialized_ = false;
